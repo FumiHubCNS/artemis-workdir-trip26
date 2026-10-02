@@ -1,0 +1,3 @@
+# How to write histgram file
+
+comming soon...
