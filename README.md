@@ -1,4 +1,3 @@
-# artemis-workdir-training 
+# artemis-workdir-samidare
 
-このリポジトリはartemisをつかった解析のサンプルコードなどをおいておくリポジトリです。
-
+連続読みだし波形ディジタイザSAMIDAREのデータをArtemisで解析するためのコードを開発するためのリポジトリです。
