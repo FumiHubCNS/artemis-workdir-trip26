@@ -33,7 +33,7 @@
       in
       {
         devShells.default = pkgs.mkShell {
-          name = "training";
+          name = "samidare";
 
           packages = runtimePackages;
 
