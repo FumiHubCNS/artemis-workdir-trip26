@@ -36,8 +36,8 @@ int chk_built_events(const char *filename, Long64_t maxEntries=8, const char *tr
       // Display the chip start offsets once per chip, without truncating timestamps.
       for (int i=0;i<waves->GetEntriesFast();i+=32) {
          auto *w=static_cast<art::TSamidareWaveform *>(waves->At(i));
-         std::cout << "  chip=" << unsigned(w->chip) << " start=" << w->startTimestamp
-                   << " samples=" << w->adc.size() << '\n';
+         std::cout << "  chip=" << unsigned(w->GetGeo()) << " start=" << w->GetTimestamp()
+                   << " samples=" << w->GetNumSample() << '\n';
       }
    }
    tree->ResetBranchAddresses();

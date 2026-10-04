@@ -4,7 +4,10 @@
 `TSamidareEventStore` は波形再構成とイベントビルドの両方を行い、既定では
 1エントリーに時刻で照合した各チップの波形を `waveforms` として出力する。
 `BuildEvents: 0` なら従来どおり1エントリーは1チップの32チャンネル。
-従来の `segdata` も出すが、全時刻・サンプル番号の保存には `waveforms` を使う。
+`segdata` は `waveforms` と同じ `TSamidareWaveform` オブジェクトを参照する。
+ARTEMIS本体は変更せず、`TRawDataObject` を基底に `TRawDataFadc` と同じ
+フィールド構成・操作APIを持つクラスとして実装する（`TRawDataFadc` へのキャストは不可）。
+`GetTimestamp()` は64 bitを返す。旧形式のROOTファイルはバイナリ入力から再生成する。
 
 ## ビルドとロード
 
@@ -33,17 +36,17 @@ artemis -q 'macro/chk_parse.C("rawdata/cactus/newqinj_test0007.bin", 10);'
 ## 波形の再構成
 
 ```cpp
-artemis -q 'macro/chk_waveforms.C("rawdata/cactus/newqinj_test0007.bin", "output/waveforms.root", 0xdc0a);'
+artemis -q 'macro/chk_waveforms.C("rawdata/cactus/newqinj_test0007.bin", "output/waveforms.root", 0);'
 artemis 'macro/draw_waveform.C("output/waveforms.root", 1, 0);'
 ```
 
 `chk_waveforms(input, output, boardID, printGroups=8, chunkBytes=65536)` は
-`waveforms` というTTreeに、`waveforms` というTClonesArrayブランチを作る。
+`tree` というTTreeに、`w` というTClonesArrayブランチを作る。
 1エントリーは1チップの32チャンネル。`draw_waveform` の第2引数はエントリー番号、
 第3引数は配列インデックス。グラフの横軸は受信したサンプル番号。
-出力は `CREATE` モードで、既存ファイルを上書きしない。
+出力は `RECREATE` モードで、既存ファイルを上書きする。
 
-読み込みサイズや並列数を変えた結果は `compare_waveforms.C` で全ADC・時刻・
+読み込みサイズや並列数を変えた結果は `compare_waveforms.C` で全ADC・先頭時刻・
 サンプル番号・識別子・品質フラグを比較できる（ROOTファイルのバイト比較ではない）。
 
 ```cpp
@@ -55,13 +58,16 @@ compare_waveforms("waveforms.root", "waveforms-other.root");
 
 | 項目 | 内容 |
 | --- | --- |
-| boardId / chip / channel | 入力元とチャンネル |
-| adc | 受信順の10 bit ADC値 |
-| sampleNumbers | ADCに対応する元のサンプル番号 |
-| timestamps | ADCに対応する48 bit時刻（64 bit整数に保存） |
-| firstTimestamp | 最初に観測できたサンプルの時刻 |
-| startTimestamp | sample=0 の時刻。`HasStart()` が真のときだけ有効 |
-| quality | 以下のビットのOR |
+| fSegID / fGeo / fCh | ボードID（既定0）/ chip / channel。GetSegID(), GetGeo(), GetCh()で取得 |
+| fADC | 受信順の10 bit ADC値。GetSample()で取得 |
+| fNumSample | 保存サンプル数。GetNumSample()で取得 |
+| fClock | ADCに対応する元のサンプル番号。GetClock()で取得 |
+| fTimestamp | 最初に観測できたサンプルの48 bit時刻をULong64_tで保持。GetTimestamp()で取得 |
+| fOffset | 0。GetOffset()で取得 |
+| fPattern | 以下の品質ビットのOR。GetPattern()で取得 |
+
+サンプルごとの時刻配列は保存しない。開始欠落時も `fTimestamp` は最初に観測できた
+サンプルの時刻であり、sample=0時刻として利用できるかは `HasStart()` で判定する。
 
 | ビット | 意味 |
 | --- | --- |
@@ -73,7 +79,7 @@ compare_waveforms("waveforms.root", "waveforms-other.root");
 
 現行FWの仕様として、1トリガーは最大256点、sample=0は次トリガー開始とする。
 チップごとに独立して再構成し、サンプル数やチップの交互到着順序は仮定しない。
-欠落を0埋めせず、重複も削除しない。全ベクトルの同じ位置が同じ受信サンプルを表す。
+欠落を0埋めせず、重複も削除しない。ADC配列とClock配列の同じ位置が同じ受信サンプルを表す。
 次のsample=0が失われた場合は完全な境界復元はできず、品質フラグで異常を示す。
 EOFフラグ自体はデータ欠落を証明するものではない。
 
@@ -139,10 +145,10 @@ MPI版Artemisでは出力ファイル名にrank番号が付く場合があるの
 
 ```cpp
 artemis -q 'macro/chk_events.C("output/waveforms.root", "output/events.root", 3000);'
-draw_waveform("events.root", 0, 0, "events");
+draw_waveform("events.root", 0, 0, "tree");
 ```
 
-`chk_events(input, output, window=0, treeName="waveforms", expectedChipMask=0xf)`。
+`chk_events(input, output, window=0, treeName="tree", expectedChipMask=0xf)`。
 Artemisの **BuildEvents: 0 で保存した出力** を使う場合は第4引数にそのTTree名を指定する。
 例えば `chk_events("run.tree.root", "events.root", 16, "tree")`。
 MPI版Artemisでは出力ファイル名にrank番号が付く場合があるので、実際の名前を指定する。
@@ -158,7 +164,7 @@ MPI版Artemisでは出力ファイル名にrank番号が付く場合があるの
 両側に `ambiguous=true` を付ける。この場合や近接トリガーでは照合は一意と限らない。
 トリガーIDがないため、広すぎる窓では別トリガーを誤結合する可能性がある。
 
-出力 `events` TTreeには `waveforms`, `eventNumber`（0始まり）, `timestamp`,
+出力 `tree` TTreeには `waveforms`, `eventNumber`（0始まり）, `timestamp`,
 `chipMask`, `quality`, `complete`, `ambiguous` を保存する。
 `complete` は1ボードの期待チップ集合が揃ったことだけを示す。
 波形が無欠損であることは意味せず、`quality` も確認する。
@@ -169,7 +175,7 @@ MPI版Artemisでは出力ファイル名にrank番号が付く場合があるの
 
 ```cpp
 .L macro/compare_waveforms.C
-compare_waveforms("run.tree.root", "events.root", "tree", "events");
+compare_waveforms("run.tree.root", "events.root", "tree", "tree");
 ```
 
 実データ `newqinj_test0007.bin` での確認値:
@@ -194,7 +200,7 @@ cmake -S src/samidare -B src/samidare/build -DSAMIDARE_BUILD_MPI_TOOLS=ON
 cmake --build src/samidare/build -j4
 mkdir -p waveform-output
 mpirun -np 2 src/samidare/build/samidare-reconstruct-mpi \
-  waveform-output 0xdc0a capture-a.bin capture-b.bin
+  waveform-output 0 capture-a.bin capture-b.bin
 ```
 
 出力は `0-capture-a.bin.root`, `1-capture-b.bin.root`。

@@ -8,8 +8,6 @@
 #include "TClonesArray.h"
 #include "TEventHeader.h"
 #include "TObjArray.h"
-#include "TRawDataFadc.h"
-#include "TSegmentInfo.h"
 #include "TSegmentedData.h"
 
 #include <utility>
@@ -31,7 +29,7 @@ TSamidareEventStore::TSamidareEventStore()
 
    RegisterProcessorParameter(
       "InputBoardIDs",
-      "16-bit board IDs, e.g. 0xdc0a. One ID per InputFiles entry.",
+      "Board IDs stored in SegID. One per InputFiles entry; defaults to zero.",
       fBoardID, boardIds);
 
    RegisterOutputCollection(
@@ -46,9 +44,11 @@ TSamidareEventStore::TSamidareEventStore()
       &fEventHeader, TEventHeader::Class_Name());
 
    RegisterOutputCollection(
-      "Waveforms", "Persistent channel waveforms with full timestamps and sample numbers",
-      fNameWaveforms, TString("waveforms"), &fChannelWaveforms,
-      "TClonesArray", "art::TSamidareWaveform");
+      "Waveforms", "Channel waveforms with 64-bit first-sample timestamps and sample numbers",
+      fNameWaveforms, TString("waveforms"));
+   RegisterOptionalParameter(
+      "StoreWaveforms", "Write the waveform output branch; false keeps waveforms available only to processors",
+      fStoreWaveforms, kTRUE);
 
    RegisterOutputCollection(
       "EventInfo", "Event matching diagnostics and input capture index",
@@ -70,27 +70,22 @@ TSamidareEventStore::TSamidareEventStore()
    RegisterOptionalParameter(
       "ReadChunkBytes", "Read size used to feed the stream parser",
       fReadChunkBytes, 64 * 1024);
-
-   RegisterOptionalParameter(
-      "DevicePrefix",
-      "Upper 8 bits used when packing a 16-bit board ID into SegID",
-      fDevicePrefix, 0x0d);
-
-   fData = new TClonesArray(TRawDataFadc::Class_Name());
 }
 
 TSamidareEventStore::~TSamidareEventStore()
 {
    if (fInput.is_open()) fInput.close();
-   delete fData;
+   delete fChannelWaveforms;
 }
 
-void TSamidareEventStore::Init(TEventCollection *)
+void TSamidareEventStore::Init(TEventCollection *col)
 {
    if (fFileName.empty()) {
       SetStateError("InputFiles is empty");
       return;
    }
+
+   if (fBoardID.empty()) fBoardID.assign(fFileName.size(), 0);
 
    if (fBoardID.size() != fFileName.size()) {
       SetStateError(Form("InputBoardIDs size (%zu) must equal InputFiles size (%zu)",
@@ -108,11 +103,6 @@ void TSamidareEventStore::Init(TEventCollection *)
 
    if (fReadChunkBytes <= 0) {
       SetStateError("ReadChunkBytes must be positive");
-      return;
-   }
-
-   if (fDevicePrefix < 0 || fDevicePrefix > 0xff) {
-      SetStateError("DevicePrefix must be in range 0x00..0xff");
       return;
    }
 
@@ -141,6 +131,10 @@ void TSamidareEventStore::Init(TEventCollection *)
    fRejectedBlocks = 0;
 
    ResetFileBuilders();
+
+   // Keep the backing storage for segmented data even when the branch is disabled.
+   fChannelWaveforms = new TClonesArray("art::TSamidareWaveform");
+   col->Add(fNameWaveforms, fChannelWaveforms, fOutputIsTransparent || !fStoreWaveforms);
 
    // First built event is numbered zero.
    fEventHeader->SetEventNumber(0);
@@ -243,24 +237,10 @@ bool TSamidareEventStore::ReadNextDecodedBlock(samidare::TSamidareBlock &block)
    }
 }
 
-Int_t TSamidareEventStore::BuildSegmentID(std::uint16_t boardId) const
-{
-   // Preserve all 16 board-ID bits in the standard SegID fields:
-   //   device[11:4] = DevicePrefix
-   //   device[3:0]  = boardId[15:12]
-   //   fp[5:0]      = boardId[11:6]
-   //   module[5:0]  = boardId[5:0]
-   // geo is used for chip and ch for channel.
-   const Int_t dev = ((fDevicePrefix & 0xff) << 4) | ((boardId >> 12) & 0x0f);
-   const Int_t fp = (boardId >> 6) & 0x3f;
-   const Int_t mod = boardId & 0x3f;
-   return TSegmentInfo::SegID::Build(dev, fp, mod, 0);
-}
-
 void TSamidareEventStore::EmitCompletedWaveform(
    const samidare::TWaveformGroup &waveform)
 {
-   const Int_t segid = BuildSegmentID(waveform.key.boardId);
+   const Int_t segid = waveform.key.boardId;
 
    TObjArray *seg = fSegmentedData->FindSegmentByID(segid);
    if (!seg) seg = fSegmentedData->NewSegment(segid);
@@ -269,24 +249,7 @@ void TSamidareEventStore::EmitCompletedWaveform(
       auto *channel = static_cast<TSamidareWaveform *>(
          fChannelWaveforms->ConstructedAt(fChannelWaveforms->GetEntriesFast()));
       channel->Assign(waveform, ch);
-      TRawDataFadc *data = static_cast<TRawDataFadc *>(
-         fData->ConstructedAt(fData->GetEntriesFast()));
-      data->Clear("C");
-
-      data->SetSegInfo(seg->GetUniqueID(),
-                       static_cast<Int_t>(waveform.key.chip),
-                       static_cast<Int_t>(ch));
-
-      // Compatibility output; full timestamps are in Waveforms.
-      data->SetFadcInfo(
-         static_cast<UInt_t>(waveform.timestamps.front() & 0xffffffffULL), 0, 0);
-
-      for (const std::uint16_t adc : waveform.adc[ch])
-         data->Add(static_cast<Int_t>(adc));
-
-      for (std::size_t i = 0; i < waveform.sampleNumbers.size(); ++i)
-         data->GetClock()[i] = waveform.sampleNumbers[i];
-      seg->Add(data);
+      seg->Add(channel);
    }
 
 
@@ -322,7 +285,6 @@ void TSamidareEventStore::EmitEvent(const samidare::TWaveformEvent &event)
 void TSamidareEventStore::Process()
 {
    fSegmentedData->Clear("C");
-   fData->Clear("C");
    fChannelWaveforms->Clear("C");
    *fEventInfo = TSamidareEventInfo{};
    try {

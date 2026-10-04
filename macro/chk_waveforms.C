@@ -8,9 +8,9 @@
 #include <iostream>
 
 // One tree entry contains the 32 channel waveforms of one chip acquisition.
-// CREATE deliberately refuses to overwrite any existing file.
+// Output is recreated on each invocation.
 int chk_waveforms(const char *input, const char *output = "waveforms.root",
-                  unsigned board = 0xdc0a, int printGroups = 8, int chunkBytes = 65536)
+                  unsigned board = 0, int printGroups = 8, int chunkBytes = 65536)
 {
    using namespace art::samidare;
    if (board > 0xffff || chunkBytes <= 0) return 1;

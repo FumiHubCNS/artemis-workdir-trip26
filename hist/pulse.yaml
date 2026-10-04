@@ -1,0 +1,68 @@
+alias:
+
+anchor:
+  - &ch     ["@Branch@.fCh"       ,   32,   -0.5,   31.5 ]
+  - &geo    ["@Branch@.fGeo"      ,    4,   -0.5,    3.5 ]
+  - &id     ["@Branch@.fID"       ,  128,   -0.5,  127.5 ]
+  - &sample ["@Branch@.fSample"   ,  500,   -300,   1100 ]
+  - &clock  ["@Branch@.fClock"    ,   64,   -0.5,   63.5 ]
+  - &height ["@Branch@.fMaxSample",  500,   -300,   1100 ]
+  - &charge ["@Branch@.fCharge"   ,  500,   -300,  10000 ]
+
+group:
+  - name: "@Branch@"
+    title: Pulse (@Branch@)
+    contents:
+      # 1D Histograms
+      - name: ch
+        title: Channel
+        x: *ch
+
+      - name: geo
+        title: Geo
+        x: *geo
+
+      - name: id
+        title: ID
+        x: *id
+
+      - name: sample
+        title: Sample
+        x: *sample
+
+      - name: height
+        title: MaxSample
+        x: *height
+
+      - name: charge
+        title: Charge
+        x: *charge
+
+      # 2D Histograms
+      - name: geo_vs_ch
+        title: Geo vs Channel
+        x: *ch
+        y: *geo
+
+      - name: sample_vs_id
+        title: Sample vs ID
+        x: *id
+        y: *sample
+
+      - name: height_vs_id
+        title: MaxSample vs ID
+        x: *id
+        y: *height
+
+      - name: sample_vs_clock
+        title: Sample vs Clock
+        x: *clock
+        y: *sample
+
+      - name: height_vs_charge
+        title: MaxSample vs Charge
+        x: *charge
+        y: *height
+
+
+

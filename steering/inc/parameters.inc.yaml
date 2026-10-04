@@ -1,0 +1,15 @@
+Processor:
+  - name: MyTTpcStaticGasPropertyConditionProcessor
+    type: art::TTpcStaticGasPropertyConditionProcessor
+    parameter:
+      AttachCoeff: 0  # [Double_t] attachment coefficient (1/cm)
+      ConstLongDiff:  0.20  # [Double_t] constant longitudinal diffusion (mm)
+      ConstTransDiff: 0.40  # [Double_t] constant transverse diffusion (mm)
+      PropertyName: tpcGasProperty  # [TString] name of tpc static gas property
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+      WorkFunction: 37  # [Double_t] WorkFunction (eV)
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+ # Gas: D2 @41.3kPa (phys run)
+      DriftVelocity:  0.796877886
+      LongDiffCoeff:  0.030380245
+      TransDiffCoeff: 0.036 #0.043711114

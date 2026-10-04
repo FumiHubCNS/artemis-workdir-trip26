@@ -1,10 +1,34 @@
 Processor:
-#  - name: MyTTreeProjectionProcessor
-#    type: art::TTreeProjectionProcessor
-#    parameter:
-#      FileName: hist/correlations.hist.yaml  # [TString] input filename
-#      OutputFilename: *histout  # [TString] output filename
-#      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
-#      Replace: ""  # [TString] Replacement of macro
-#      Type: art::TTreeProjection  # [TString] type(class) of parameter
-#      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+  - name: MyTTreeProjectionProcessor_at
+    type: art::TTreeProjectionProcessor
+    parameter:
+      FileName: hist/pulse.yaml  # [TString] input filename
+      OutputFilename: "@Output@"  # [TString] output filename
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      Type: art::TTreeProjection  # [TString] type(class) of parameter
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+      Replace: |
+        Branch: at
+
+  - name: MyTTreeProjectionProcessor_atsub
+    type: art::TTreeProjectionProcessor
+    parameter:
+      FileName: hist/pulse.yaml  # [TString] input filename
+      OutputFilename: "@Output@"  # [TString] output filename
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      Type: art::TTreeProjection  # [TString] type(class) of parameter
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+      Replace: |
+        Branch: ataub
+
+  - name: MyTTreeProjectionProcessor_atpulse
+    type: art::TTreeProjectionProcessor
+    parameter:
+      FileName: hist/pulse.yaml  # [TString] input filename
+      OutputFilename: "@Output@"  # [TString] output filename
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      Type: art::TTreeProjection  # [TString] type(class) of parameter
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+      Replace: |
+        Branch: atpulse
+

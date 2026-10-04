@@ -51,7 +51,6 @@ private:
    void EmitEvent(const samidare::TWaveformEvent &event);
    void ResetFileBuilders();
 
-   Int_t BuildSegmentID(std::uint16_t boardId) const;
 
 private:
    StringVec_t fFileName;
@@ -59,10 +58,10 @@ private:
    TString fNameSegmented;
    TString fNameEventHeader;
    TString fNameWaveforms;
+   Bool_t fStoreWaveforms;
    TClonesArray *fChannelWaveforms = nullptr; //!
    Int_t fDecoderVersion;
    Int_t fReadChunkBytes;
-   Int_t fDevicePrefix;
    Bool_t fBuildEvents;
    Long_t fEventWindow;
    Int_t fExpectedChipMask;
@@ -72,7 +71,6 @@ private:
 
    TSegmentedData *fSegmentedData = nullptr; //!
    TEventHeader *fEventHeader = nullptr; //!
-   TClonesArray *fData = nullptr; //!
 
    std::unique_ptr<samidare::ISamidareDecoder> fDecoder; //!
    samidare::TSamidareStreamParser fStreamParser; //!
@@ -92,7 +90,7 @@ private:
    std::uint64_t fDecodedBlocks = 0; //!
    std::uint64_t fRejectedBlocks = 0; //!
 
-   ClassDefOverride(TSamidareEventStore, 1)
+   ClassDefOverride(TSamidareEventStore, 3)
 };
 
 } // namespace art

@@ -6,6 +6,9 @@ Processor:
   - name: timer
     type: art::TTimerProcessor
 
+  # parameter file
+  - include: ./inc/parameters.inc.yaml
+
   # event store file
   - include: ./inc/samidare_event_store.inc.yaml
 
@@ -13,7 +16,10 @@ Processor:
   - include: ./inc/main_event.inc.yaml
 
   # histogram file
-  - include: ./inc/histograms.inc.yaml
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace:
+        Output: *histout
 
   # output file 
   - name: outputtree

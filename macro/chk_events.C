@@ -18,12 +18,13 @@ int chk_events(const char *input, const char *output = "events.root",
    if (!source || expectedChipMask > 0xff) return 1;
    TClonesArray storage("art::TSamidareWaveform");
    auto *channels = &storage;
-   if (source->SetBranchAddress("w", &channels) < 0) return 1;
+   const char *branch = source->GetBranch("w") ? "w" : "waveforms";
+   if (source->SetBranchAddress(branch, &channels) < 0) return 1;
    // Artemis output may persist the branch's AutoDelete bit. This buffer is
    // caller-owned and must never be deleted by GetEntry().
-   source->GetBranch("w")->SetAutoDelete(false);
+   source->GetBranch(branch)->SetAutoDelete(false);
    source->SetBranchStatus("*", false);
-   source->SetBranchStatus("w*", true);
+   source->SetBranchStatus(Form("%s*", branch), true);
    std::vector<TWaveformReference> refs;
    std::map<TSourceKey, ULong64_t> lastStart;
    ULong64_t excluded = 0;
@@ -32,20 +33,20 @@ int chk_events(const char *input, const char *output = "events.root",
       auto *w = static_cast<art::TSamidareWaveform *>(channels->At(0));
       for (int ch = 0; ch < 32; ++ch) {
          auto *other = static_cast<art::TSamidareWaveform *>(channels->At(ch));
-         if (other->boardId != w->boardId || other->chip != w->chip || other->channel != ch ||
-             other->startTimestamp != w->startTimestamp || other->quality != w->quality) {
+         if (other->GetSegID() != w->GetSegID() || other->GetGeo() != w->GetGeo() || other->GetCh() != ch ||
+             other->GetTimestamp() != w->GetTimestamp() || other->GetPattern() != w->GetPattern()) {
             std::cerr << "not a reconstructed chip acquisition at entry " << i << '\n'; return 2;
          }
       }
       if (!w->HasStart()) { ++excluded; continue; }
-      const TSourceKey key{w->boardId, w->chip};
+      const TSourceKey key{static_cast<std::uint16_t>(w->GetSegID()), static_cast<std::uint8_t>(w->GetGeo())};
       const auto previous = lastStart.find(key);
-      if (previous != lastStart.end() && w->startTimestamp < previous->second) {
+      if (previous != lastStart.end() && w->GetTimestamp() < previous->second) {
          std::cerr << "start timestamp went backwards: split runs/reset epochs before matching\n";
          return 2;
       }
-      lastStart[key] = w->startTimestamp;
-      refs.push_back({{w->boardId, w->chip}, w->startTimestamp, static_cast<std::uint64_t>(i)});
+      lastStart[key] = w->GetTimestamp();
+      refs.push_back({key, w->GetTimestamp(), static_cast<std::uint64_t>(i)});
    }
    const auto events = BuildEvents(std::move(refs), window);
    TFile out(output, "RECREATE");
@@ -74,9 +75,9 @@ int chk_events(const char *input, const char *output = "events.root",
          if (source->GetEntry(entry) <= 0) return 2;
          for (int ch = 0; ch < channels->GetEntriesFast(); ++ch) {
             auto *w = static_cast<art::TSamidareWaveform *>(channels->At(ch));
-            boards.insert(w->boardId);
-            if (w->chip < 8) chipMask |= 1u << w->chip;
-            quality |= w->quality;
+            boards.insert(w->GetSegID());
+            if (w->GetGeo() < 8) chipMask |= 1u << w->GetGeo();
+            quality |= w->GetPattern();
             *static_cast<art::TSamidareWaveform *>(eventStorage.ConstructedAt(eventStorage.GetEntriesFast())) = *w;
          }
       }
