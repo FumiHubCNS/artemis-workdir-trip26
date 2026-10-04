@@ -1,0 +1,6 @@
+Processor:
+  - name: mapper
+    type: art::TMappingProcessor
+    parameter:
+      OutputTransparency: 1
+      MapConfig: conf/mapper.conf

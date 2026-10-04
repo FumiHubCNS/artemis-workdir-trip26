@@ -1,38 +1,21 @@
-
 Anchor:
   - &treeout output/run.tree.root
   - &histout output/run.hist.root
 
 Processor:
-  - name: MyTSamidareEventStore
-    type: art::TSamidareEventStore
-    parameter:
-      DecoderVersion: 1  # [Int_t] Samidare raw format version
-      DevicePrefix: 13  # [Int_t] Upper 8 bits used when packing a 16-bit board ID into SegID
-      BuildEvents: 1  # 0: one chip waveform per entry, 1: timestamp-matched event
-      EventWindow: 3000  # Inclusive DAQ ticks; example only, tune for the capture
-      ExpectedChipMask: 15  # chips 0..3
-      MaxBufferedWaveforms: 4096  # Stop with an error if matching cannot make progress
-      EventHeaderName: eventheader  # Earliest start timestamp and zero-based event number
-      EventInfo: samidareEventInfo  # chip coverage, quality, ambiguity, input file index
-      InputBoardIDs: [0xdc0a]  # [IntVec_t] 16-bit board IDs, e.g. 0xdc0a. One ID per InputFiles entry.
-      InputFiles: ['rawdata/cactus/newqinj_test0007.bin']  # [StringVec_t] Input binary files. InputBoardIDs uses the same order.
-      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
-      ReadChunkBytes: 65536  # [Int_t] Read size used to feed the stream parser
-      SegmentedData: segdata  # [TString] Output segmented data
-      Waveforms: waveforms  # Up to 128 channel waveforms per built event
-      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+  - name: timer
+    type: art::TTimerProcessor
 
-#  - name: MyTTreeProjectionProcessor
-#    type: art::TTreeProjectionProcessor
-#    parameter:
-#      FileName: hist/correlations.hist.yaml  # [TString] input filename
-#      OutputFilename: *histout  # [TString] output filename
-#      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
-#      Replace: ""  # [TString] Replacement of macro
-#      Type: art::TTreeProjection  # [TString] type(class) of parameter
-#      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+  # event store file
+  - include: ./inc/samidare_event_store.inc.yaml
 
+  # main part
+  - include: ./inc/main_event.inc.yaml
+
+  # histogram file
+  - include: ./inc/histograms.inc.yaml
+
+  # output file 
   - name: outputtree
     type: art::TOutputTreeProcessor
     parameter:
