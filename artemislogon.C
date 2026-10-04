@@ -51,7 +51,7 @@
 
   // Load user defined libraries
   gSystem->Load("libCAT");
-  gSystem->Load("libtutorial");
+  gSystem->Load("libsamidare");
 
   // THttp server setting
   {

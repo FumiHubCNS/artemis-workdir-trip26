@@ -39,6 +39,9 @@
 
           shellHook = ''
             ${runtimeShellHook}
+	    
+	    alias a="artemis -l"
+	    alias acd='cd "$ARTEMIS_WORKDIR"'
 
             # Let ROOT/cling resolve headers referenced by ARTEMIS PCM files.
             artemisIncludePath="$(artemis-config --incdir | tr ' ' ':')"

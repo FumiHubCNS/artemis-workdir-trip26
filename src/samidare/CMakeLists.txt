@@ -103,13 +103,10 @@ foreach(source IN LISTS USER_LIBRARY_SOURCES)
     )
   endif()
 
-  list(APPEND USER_LIBRARY_HEADERS "${header}")
-
-  list(
-    APPEND
-    USER_LIBRARY_CLASSES
-    "${USER_LIBRARY_NAMESPACE}::${class_name}"
-  )
+  if(class_name STREQUAL "TSamidareEventStore" OR class_name STREQUAL "TSamidareWaveform" OR class_name STREQUAL "TSamidareEventInfo")
+    list(APPEND USER_LIBRARY_HEADERS "${header}")
+    list(APPEND USER_LIBRARY_CLASSES "${USER_LIBRARY_NAMESPACE}::${class_name}")
+  endif()
 
 endforeach()
 
@@ -227,6 +224,25 @@ target_link_libraries(
 # ============================================================
 
 message(STATUS "")
+
+option(SAMIDARE_BUILD_MPI_TOOLS "Build independent-capture MPI reconstruction tool" OFF)
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(samidare-core-test tests/core_test.cc TSamidareDecoderV1.cc TSamidareStreamParser.cc)
+  target_include_directories(samidare-core-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME samidare-core COMMAND samidare-core-test)
+  add_executable(samidare-store-test tests/store_test.cc)
+  target_include_directories(samidare-store-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(samidare-store-test PRIVATE ${ARTEMIS_CFLAGS})
+  target_link_libraries(samidare-store-test PRIVATE samidare ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO ROOT::Tree)
+  add_test(NAME samidare-store COMMAND samidare-store-test)
+endif()
+if(SAMIDARE_BUILD_MPI_TOOLS)
+  find_package(MPI REQUIRED COMPONENTS CXX)
+  add_executable(samidare-reconstruct-mpi tools/reconstruct_mpi.cc ../../macro/chk_waveforms.C)
+  target_include_directories(samidare-reconstruct-mpi PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(samidare-reconstruct-mpi PRIVATE samidare MPI::MPI_CXX ROOT::Core ROOT::RIO ROOT::Tree)
+endif()
 message(STATUS "ARTEMIS user library")
 message(STATUS "  Target:    ${USER_LIBRARY_NAME}")
 message(STATUS "  Output:    lib${USER_LIBRARY_OUTPUT_NAME}${CMAKE_SHARED_LIBRARY_SUFFIX}")
