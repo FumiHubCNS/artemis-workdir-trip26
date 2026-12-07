@@ -21,3 +21,10 @@ figs
 *.root
 *.pdf
 *.jpeg
+
+# Reproducible local capture-audit outputs (large decoded records and ROOT files)
+/validation/ssd-test-015/
+
+# Imported detector libraries: old binaries and generated dictionaries
+/src/beam-tpc/libMini*
+/src/glast-si/libSSD*
