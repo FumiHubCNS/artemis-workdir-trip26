@@ -115,8 +115,13 @@ TSamidareStreamParser::Pop(std::vector<std::uint8_t> &frame)
          continue;
       }
 
-      if (!fEndOfInput)
+      if (!fEndOfInput) {
+         // An invalid frame with no following header cannot become valid by
+         // appending bytes. Keep only a possible split header, bounding memory
+         // even for arbitrarily long corrupt input.
+         DropPrefix(fBuffer.size() - (fBuffer.back() == 0xaf ? 1 : 0));
          return EPopResult::kNeedMoreData;
+      }
 
       DropPrefix(fBuffer.size());
       return EPopResult::kEndOfInput;

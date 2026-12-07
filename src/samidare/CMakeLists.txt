@@ -5,6 +5,8 @@ project(
   LANGUAGES CXX
 )
 
+include(CTest)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -30,6 +32,9 @@ set(USER_LIBRARY_OUTPUT_NAME "samidare")
 # ============================================================
 
 find_package(ROOT REQUIRED CONFIG)
+find_package(Threads REQUIRED)
+find_library(SAMIDARE_SSD_LIBRARY NAMES SSD
+  HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../glast-si/build" REQUIRED)
 
 # ============================================================
 # ARTEMIS
@@ -104,7 +109,9 @@ foreach(source IN LISTS USER_LIBRARY_SOURCES)
   endif()
 
   if(class_name STREQUAL "TSamidareEventStore"
-     OR class_name STREQUAL "TSamidareWaveform"
+     OR class_name STREQUAL "TSamidareRawDataFadc"
+     OR class_name STREQUAL "TSamidareMappingProcessor"
+     OR class_name STREQUAL "TSamidarePulseShape"
      OR class_name STREQUAL "TSamidareEventInfo"
      OR class_name STREQUAL "TSamidarePulseShapeProcessor")
     list(APPEND USER_LIBRARY_HEADERS "${header}")
@@ -220,7 +227,31 @@ target_link_libraries(
     ROOT::Tree
     ROOT::TreePlayer
     ROOT::Geom
+    Threads::Threads
+    ${SAMIDARE_SSD_LIBRARY}
 )
+
+if(BUILD_TESTING)
+  find_package(yaml-cpp REQUIRED CONFIG)
+  add_executable(timestamp64_test tests/timestamp64.cc)
+  target_include_directories(timestamp64_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(timestamp64_test PRIVATE ${ARTEMIS_CFLAGS})
+  target_link_libraries(timestamp64_test PRIVATE samidare ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO)
+  add_test(NAME timestamp64 COMMAND timestamp64_test)
+  add_executable(streaming_test tests/streaming.cc TSamidareDecoderV1.cc TSamidareStreamParser.cc)
+  target_include_directories(streaming_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(streaming_test PRIVATE Threads::Threads)
+  add_test(NAME streaming COMMAND streaming_test)
+  add_executable(pipeline_test tests/pipeline.cc)
+  target_include_directories(pipeline_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(pipeline_test PRIVATE ${ARTEMIS_CFLAGS})
+  target_link_libraries(pipeline_test PRIVATE samidare ${SAMIDARE_SSD_LIBRARY} ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO ROOT::Tree yaml-cpp::yaml-cpp)
+  add_test(NAME pipeline COMMAND pipeline_test)
+  add_executable(audit_capture tests/audit_capture.cc)
+  target_include_directories(audit_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(audit_capture PRIVATE ${ARTEMIS_CFLAGS})
+  target_link_libraries(audit_capture PRIVATE samidare ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO ROOT::Tree ROOT::TreePlayer yaml-cpp::yaml-cpp)
+endif()
 
 # ============================================================
 # Information

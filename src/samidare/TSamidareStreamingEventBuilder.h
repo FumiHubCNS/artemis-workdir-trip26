@@ -1,87 +1,117 @@
 #ifndef ART_SAMIDARE_STREAMINGEVENTBUILDER_H
 #define ART_SAMIDARE_STREAMINGEVENTBUILDER_H
 #include "TSamidareWaveformBuilder.h"
+#include <set>
 #include <stdexcept>
 
 namespace art { namespace samidare {
 struct TWaveformEvent {
-   std::uint64_t timestamp = 0;
+   std::uint64_t timestamp = 0; // First pending arrival, not necessarily earliest time
    unsigned chipMask = 0;
    std::uint32_t quality = 0;
    bool ambiguous = false;
+   bool complete = false;
    std::vector<TWaveformGroup> waveforms;
 };
 
-// One board and one timestamp epoch per capture. Sample-zero timestamps must
-// be nondecreasing within each chip. Completion order between chips is arbitrary.
+// Sample-zero timestamps must be nondecreasing within each (board, chip).
+// Arrival order across sources is unrestricted. All sources must advance past
+// the upper window boundary (or EOF) before an event can be finalized.
 class TSamidareStreamingEventBuilder {
 public:
-   void Reset(std::uint64_t window, unsigned expectedMask, std::size_t maxBuffered)
+   void Reset(std::uint64_t before, std::uint64_t after, unsigned expectedMask,
+              std::size_t maxBuffered, const std::vector<std::uint16_t> &boards)
    {
-      if (!expectedMask || expectedMask > 0xff || !maxBuffered)
+      if (!expectedMask || expectedMask > 0xff || !maxBuffered || boards.empty())
          throw std::invalid_argument("Invalid event builder configuration");
-      fWindow = window; fExpectedMask = expectedMask; fMaxBuffered = maxBuffered;
-      fPending.clear(); fSeenMask = 0; fStarts.fill(0);
-      fEnd = false; fNextAmbiguous = false;
+      fBefore = before; fAfter = after; fMaxBuffered = maxBuffered;
+      fPending.clear(); fSources.clear();
+      for (auto board : boards)
+         for (unsigned chip = 0; chip < 8; ++chip)
+            if (expectedMask & (1u << chip)) fSources[{board, static_cast<std::uint8_t>(chip)}] = {};
    }
+   // Compatibility for single-board callers of the previous forward window API.
+   void Reset(std::uint64_t window, unsigned expectedMask, std::size_t maxBuffered)
+   { Reset(0, window, expectedMask, maxBuffered, {0}); }
+
    void Observe(const TSamidareBlock &block)
    {
-      if (block.chip >= 8 || !(fExpectedMask & (1u << block.chip)))
-         throw std::runtime_error("Chip outside ExpectedChipMask");
+      const TSourceKey key{block.boardId, block.chip};
+      auto it = fSources.find(key);
+      if (it == fSources.end()) throw std::runtime_error("Board/chip outside configured event sources");
       if (block.sample != 0) return;
-      const unsigned bit = 1u << block.chip;
-      if ((fSeenMask & bit) && block.timestamp < fStarts[block.chip])
-         throw std::runtime_error("Sample-zero timestamp regressed; split reset epochs into separate files");
-      fStarts[block.chip] = block.timestamp;
-      fSeenMask |= bit;
+      auto &source = it->second;
+      if (source.seen && block.timestamp < source.start)
+         throw std::runtime_error("Sample-zero timestamp regressed within a board/chip; separate reset epochs");
+      source.start = block.timestamp;
+      source.seen = true;
    }
    void Push(TWaveformGroup wave)
    {
-      if (!wave.HasStart() || wave.timestamps.empty())
-         throw std::invalid_argument("Event matching requires a sample-zero timestamp");
+      if (!wave.HasStart() || wave.timestamps.empty() || !fSources.count(wave.key))
+         throw std::invalid_argument("Event matching requires a configured source and sample-zero timestamp");
       if (fPending.size() >= fMaxBuffered)
-         throw std::runtime_error("MaxBufferedWaveforms exceeded; check ExpectedChipMask, EventWindow and missing chips");
-      const auto time = wave.timestamps.front();
-      fPending.emplace(time, std::move(wave));
+         throw std::runtime_error("MaxBufferedWaveforms exceeded; reduce ReadChunkBytes or check event windows/missing chips");
+      fPending.push_back(std::move(wave));
    }
-   void Finish() { fEnd = true; }
+   void FinishBoard(std::uint16_t board)
+   {
+      for (auto &source : fSources)
+         if (source.first.boardId == board) source.second.finished = true;
+   }
+   void FinishSource(TSourceKey key)
+   {
+      auto it = fSources.find(key);
+      if (it != fSources.end()) it->second.finished = true;
+   }
+   void Finish() { for (auto &source : fSources) source.second.finished = true; }
+
+   std::vector<std::uint16_t> WaitingBoards() const
+   {
+      std::set<std::uint16_t> boards;
+      if (!fPending.empty()) {
+         const auto anchor = fPending.front().timestamps.front();
+         for (const auto &entry : fSources) {
+            const auto &source = entry.second;
+            if (!source.finished && (!source.seen || source.start <= anchor || source.start - anchor <= fAfter))
+               boards.insert(entry.first.boardId);
+         }
+      }
+      return {boards.begin(), boards.end()};
+   }
+
    bool Pop(TWaveformEvent &event)
    {
       if (fPending.empty()) return false;
-      const auto first = fPending.begin()->first;
-      if (!fEnd) {
-         if ((fSeenMask & fExpectedMask) != fExpectedMask) return false;
-         for (unsigned chip = 0; chip < 8; ++chip) {
-            if (!(fExpectedMask & (1u << chip))) continue;
-            // Subtract only after checking ordering, avoiding overflow at first+window.
-            if (fStarts[chip] <= first || fStarts[chip] - first <= fWindow) return false;
-         }
+      const auto anchor = fPending.front().timestamps.front();
+      for (const auto &entry : fSources) {
+         const auto &source = entry.second;
+         if (source.finished) continue;
+         if (!source.seen || source.start <= anchor || source.start - anchor <= fAfter) return false;
       }
       event = TWaveformEvent{};
-      event.timestamp = first;
-      event.ambiguous = fNextAmbiguous;
-      fNextAmbiguous = false;
-      auto it = fPending.begin();
-      while (it != fPending.end() && it->first - first <= fWindow) {
-         const unsigned bit = 1u << it->second.key.chip;
-         if (event.chipMask & bit) {
-            event.ambiguous = fNextAmbiguous = true;
-            break;
-         }
-         event.chipMask |= bit;
-         event.quality |= it->second.quality;
-         event.waveforms.push_back(std::move(it->second));
+      event.timestamp = anchor;
+      std::set<TSourceKey> matched;
+      for (auto it = fPending.begin(); it != fPending.end();) {
+         const auto time = it->timestamps.front();
+         // Difference comparisons avoid overflow at the uint64 boundaries.
+         const bool inside = time < anchor ? anchor - time <= fBefore : time - anchor <= fAfter;
+         if (!inside) { ++it; continue; }
+         if (!matched.insert(it->key).second) event.ambiguous = true;
+         event.chipMask |= 1u << it->key.chip;
+         event.quality |= it->quality;
+         event.waveforms.push_back(std::move(*it));
          it = fPending.erase(it);
       }
+      event.complete = matched.size() == fSources.size();
       return true;
    }
 private:
-   std::multimap<std::uint64_t, TWaveformGroup> fPending;
-   std::array<std::uint64_t, 8> fStarts{};
-   std::uint64_t fWindow = 0;
-   unsigned fExpectedMask = 0xf, fSeenMask = 0;
+   struct Source { std::uint64_t start = 0; bool seen = false, finished = false; };
+   std::map<TSourceKey, Source> fSources;
+   std::deque<TWaveformGroup> fPending;
+   std::uint64_t fBefore = 0, fAfter = 0;
    std::size_t fMaxBuffered = 4096;
-   bool fEnd = false, fNextAmbiguous = false;
 };
 } }
 #endif

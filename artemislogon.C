@@ -52,6 +52,8 @@
   // Load user defined libraries
   gSystem->Load("libCAT");
   gSystem->Load("libsamidare");
+  gSystem->Load("libMini");
+  gSystem->Load("libSSD");
 
   // THttp server setting
   {

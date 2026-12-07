@@ -1,340 +1,314 @@
 #include "TSamidareEventStore.h"
-
-#include "ISamidareDecoder.h"
-#include "TSamidareDecoderV1.h"
-#include "TSamidareWaveform.h"
+#include "TSamidareMap.h"
+#include "TSamidareMultiFileReader.h"
+#include "TSamidareRawDataFadc.h"
 #include "TSamidareEventInfo.h"
-
 #include "TClonesArray.h"
 #include "TEventHeader.h"
 #include "TObjArray.h"
 #include "TSegmentedData.h"
-
+#include <algorithm>
+#include <set>
+#include <stdexcept>
 #include <utility>
+#include <glob.h>
 
 using art::TSamidareEventStore;
-
 ClassImp(TSamidareEventStore)
 
 TSamidareEventStore::TSamidareEventStore()
-   : fStreamParser(samidare::kBlockBytes)
 {
-   StringVec_t files;
-   IntVec_t boardIds;
-
-   RegisterProcessorParameter(
-      "InputFiles",
-      "Independent binary captures (waveforms do not span files). InputBoardIDs uses the same order.",
-      fFileName, files);
-
-   RegisterProcessorParameter(
-      "InputBoardIDs",
-      "Board IDs stored in SegID. One per InputFiles entry; defaults to zero.",
-      fBoardID, boardIds);
-
-   RegisterOutputCollection(
-      "SegmentedData", "Output segmented data",
-      fNameSegmented, TString("segdata"),
-      &fSegmentedData, "art::TSegmentedData");
-
-   RegisterOutputCollection(
-      "EventHeaderName",
-      "Event timestamp and zero-based event number (BuildEvents mode).",
-      fNameEventHeader, TString("eventheader"),
-      &fEventHeader, TEventHeader::Class_Name());
-
-   RegisterOutputCollection(
-      "Waveforms", "Channel waveforms with 64-bit first-sample timestamps and sample numbers",
-      fNameWaveforms, TString("waveforms"));
-   RegisterOptionalParameter(
-      "StoreWaveforms", "Write the waveform output branch; false keeps waveforms available only to processors",
-      fStoreWaveforms, kTRUE);
-
-   RegisterOutputCollection(
-      "EventInfo", "Event matching diagnostics and input capture index",
-      fNameEventInfo, TString("samidareEventInfo"), &fEventInfo,
-      "art::TSamidareEventInfo");
-   RegisterOptionalParameter("BuildEvents", "Match chip waveforms into timestamp events",
-                             fBuildEvents, kTRUE);
-   RegisterOptionalParameter("EventWindow", "Inclusive start-time matching window in DAQ ticks",
+   RegisterProcessorParameter("InputFiles", "Simultaneous board captures, read one chunk per file per round",
+                              fFileName, StringVec_t{});
+   RegisterProcessorParameter("MapConfig", "SAMIDARE map config for automatic board IDs",
+                              fMapConfig, TString("conf/mapper.conf"));
+   RegisterProcessorParameter("InputBoardIDs", "Legacy override: unique 16-bit SegID per input file",
+                              fBoardID, IntVec_t{});
+   RegisterOutputCollection("SegmentedData", "Output segmented data", fNameSegmented,
+                            TString("segdata"), &fSegmentedData, "art::TSegmentedData");
+   RegisterOutputCollection("EventHeaderName", "Anchor timestamp and zero-based event number",
+                            fNameEventHeader, TString("eventheader"), &fEventHeader, TEventHeader::Class_Name());
+   RegisterOutputCollection("Waveforms", "Internal FADC waveforms for mapping to TCatPulseShape",
+                            fNameWaveforms, TString("waveforms"));
+   RegisterOptionalParameter("StoreWaveforms", "Persist the intermediate FADC branch",
+                             fStoreWaveforms, kFALSE);
+   RegisterOutputCollection("EventInfo", "Per-board coverage, quality and anchor input index",
+                            fNameEventInfo, TString("samidareEventInfo"), &fEventInfo, "art::TSamidareEventInfo");
+   RegisterOptionalParameter("BuildEvents", "Match waveforms across all input boards", fBuildEvents, kTRUE);
+   RegisterOptionalParameter("EventWindow", "Legacy fallback for EventWindowAfter (DAQ ticks)",
                              fEventWindow, static_cast<Long_t>(0));
-   RegisterOptionalParameter("ExpectedChipMask", "Expected chips (bits 0..7)",
+   RegisterOptionalParameter("EventWindowBefore", "Inclusive backward window from first pending arrival, in DAQ ticks",
+                             fEventWindowBefore, static_cast<Long_t>(0));
+   RegisterOptionalParameter("EventWindowAfter", "Inclusive forward window; -1 uses legacy EventWindow",
+                             fEventWindowAfter, static_cast<Long_t>(-1));
+   RegisterOptionalParameter("ExpectedChipMask", "Expected chips on EACH input board (bits 0..7)",
                              fExpectedChipMask, 0xf);
-   RegisterOptionalParameter("MaxBufferedWaveforms", "Pending chip waveform limit; overflow stops the run",
+   RegisterOptionalParameter("MaxBufferedWaveforms", "Pending chip-waveform limit; overflow stops with an error",
                              fMaxBufferedWaveforms, 4096);
-
-   RegisterOptionalParameter(
-      "DecoderVersion", "Samidare raw format version",
-      fDecoderVersion, 1);
-
-   RegisterOptionalParameter(
-      "ReadChunkBytes", "Read size used to feed the stream parser",
-      fReadChunkBytes, 64 * 1024);
+   RegisterOptionalParameter("DecoderVersion", "Samidare raw format version", fDecoderVersion, 1);
+   RegisterOptionalParameter("ReadChunkBytes", "Bytes per file per round", fReadChunkBytes, 64 * 1024);
+   RegisterOptionalParameter("MaxWorkers", "Maximum simultaneous read/decode workers per process",
+                             fMaxWorkers, 1);
+   RegisterOptionalParameter("MaxInputFiles", "Limit open files and per-file waveform memory",
+                             fMaxInputFiles, 128);
+   RegisterOptionalParameter("ReadRoundPauseMs", "Sleep between complete file rounds to reduce CPU and I/O load",
+                             fReadRoundPauseMs, 0);
 }
 
 TSamidareEventStore::~TSamidareEventStore()
 {
-   if (fInput.is_open()) fInput.close();
    delete fChannelWaveforms;
 }
 
 void TSamidareEventStore::Init(TEventCollection *col)
 {
-   if (fFileName.empty()) {
-      SetStateError("InputFiles is empty");
-      return;
-   }
-
-   if (fBoardID.empty()) fBoardID.assign(fFileName.size(), 0);
-
-   if (fBoardID.size() != fFileName.size()) {
-      SetStateError(Form("InputBoardIDs size (%zu) must equal InputFiles size (%zu)",
-                         fBoardID.size(), fFileName.size()));
-      return;
-   }
-
-   for (std::size_t i = 0; i < fBoardID.size(); ++i) {
-      if (fBoardID[i] < 0 || fBoardID[i] > 0xffff) {
-         SetStateError(Form("InputBoardIDs[%zu]=%d is outside 16-bit range",
-                            i, fBoardID[i]));
-         return;
-      }
-   }
-
-   if (fReadChunkBytes <= 0) {
-      SetStateError("ReadChunkBytes must be positive");
-      return;
-   }
-
-   if (fEventWindow < 0 || fExpectedChipMask <= 0 || fExpectedChipMask > 0xff ||
-       fMaxBufferedWaveforms <= 0) {
-      SetStateError("EventWindow must be nonnegative, ExpectedChipMask in 1..255 and MaxBufferedWaveforms positive");
-      return;
-   }
-
-   switch (fDecoderVersion) {
-   case 1:
-      fDecoder.reset(new samidare::TSamidareDecoderV1);
-      break;
-   default:
-      SetStateError(Form("Unsupported DecoderVersion=%d", fDecoderVersion));
-      return;
-   }
-
-   fStreamParser = samidare::TSamidareStreamParser(fDecoder->BlockSize());
-   fCurrentFileIndex = 0;
-   fAllInputFinished = false;
-   fFileFinished = false;
-   fEmittedEvents = 0;
-   fMissingStartGroups = 0;
-   fDecodedBlocks = 0;
-   fRejectedBlocks = 0;
-
-   ResetFileBuilders();
-
-   // Keep the backing storage for segmented data even when the branch is disabled.
-   fChannelWaveforms = new TClonesArray("art::TSamidareWaveform");
-   col->Add(fNameWaveforms, fChannelWaveforms, fOutputIsTransparent || !fStoreWaveforms);
-
-   // First built event is numbered zero.
-   fEventHeader->SetEventNumber(0);
-   fEventHeader->SetEventNumberTotal(0);
-
-   if (!OpenNextInputFile())
-      SetStateError("Could not open the first input file");
-}
-
-bool TSamidareEventStore::OpenNextInputFile()
-{
-   if (fInput.is_open()) fInput.close();
-
-   while (fCurrentFileIndex < fFileName.size()) {
-      const TString name = fFileName[fCurrentFileIndex];
-      fCurrentBoardID = static_cast<std::uint16_t>(fBoardID[fCurrentFileIndex]);
-      ++fCurrentFileIndex;
-
-      fInput.clear();
-      fInput.open(name.Data(), std::ios::in | std::ios::binary);
-
-      if (fInput.is_open()) {
-         Info("OpenNextInputFile", "open %s (board=0x%04x)",
-              name.Data(), static_cast<unsigned>(fCurrentBoardID));
-         return true;
-      }
-
-      SetStateError(Form("Cannot open input file %s", name.Data()));
-      fAllInputFinished = true;
-      fStreamParser.SetEndOfInput();
-      return false;
-   }
-
-   fAllInputFinished = true;
-   fStreamParser.SetEndOfInput(true);
-   return false;
-}
-
-bool TSamidareEventStore::ReadMoreBytes()
-{
-   if (fAllInputFinished) return false;
-
-   std::vector<std::uint8_t> buffer(static_cast<std::size_t>(fReadChunkBytes));
-
-   while (true) {
-      if (!fInput.is_open() && !OpenNextInputFile()) return false;
-
-      fInput.read(reinterpret_cast<char *>(buffer.data()),
-                  static_cast<std::streamsize>(buffer.size()));
-      const std::streamsize nRead = fInput.gcount();
-
-      if (fInput.bad() || (fInput.fail() && !fInput.eof())) {
-         SetStateError("Error reading SAMIDARE input");
-         fAllInputFinished = true;
-         fStreamParser.SetEndOfInput();
-         return false;
-      }
-
-      if (nRead > 0) {
-         fStreamParser.Feed(buffer.data(), static_cast<std::size_t>(nRead));
-         return true;
-      }
-
-      fStreamParser.SetEndOfInput();
-      return false;
-   }
-}
-
-bool TSamidareEventStore::ReadNextDecodedBlock(samidare::TSamidareBlock &block)
-{
-   std::vector<std::uint8_t> raw;
-
-   while (true) {
-      const auto pop = fStreamParser.Pop(raw);
-
-      if (pop == samidare::TSamidareStreamParser::EPopResult::kFrame) {
-         const auto status = fDecoder->Decode(raw.data(), raw.size(), block);
-         if (status != samidare::EDecodeStatus::kOk) {
-            ++fRejectedBlocks;
-            if (fVerboseLevel > 1)
-               Warning("ReadNextDecodedBlock", "decoder rejected block: %s",
-                       samidare::DecodeStatusName(status));
+   try {
+      StringVec_t expanded;
+      for (const auto &file : fFileName) {
+         if (std::string(file.Data()).find_first_of("*?[") == std::string::npos) {
+            expanded.push_back(file);
             continue;
          }
+         glob_t matches{};
+         const auto result = glob(file.Data(), 0, nullptr, &matches);
+         if (result != 0) {
+            globfree(&matches);
+            throw std::invalid_argument("Cannot expand InputFiles pattern: " + std::string(file.Data()));
+         }
+         for (std::size_t i = 0; i < matches.gl_pathc; ++i) expanded.emplace_back(matches.gl_pathv[i]);
+         globfree(&matches);
+      }
+      fFileName = std::move(expanded);
+      if (fFileName.empty()) throw std::invalid_argument("InputFiles is empty");
+      if (fMaxInputFiles <= 0 || fFileName.size() > static_cast<std::size_t>(fMaxInputFiles))
+         throw std::invalid_argument("InputFiles exceeds MaxInputFiles (must be positive)");
+      if (fBoardID.empty()) {
+         const samidare::TSamidareMap mapping(fMapConfig.Data());
+         for (const auto &file : fFileName) {
+            const auto id = samidare::BoardIDFromPath(file.Data());
+            fHardwareBoardIDs.push_back(id);
+            fBoardID.push_back(mapping.Segment(id));
+            Info("Init", "%s: board=%llu SegID=%d", file.Data(),
+                 static_cast<unsigned long long>(id), fBoardID.back());
+         }
+      }
+      if (fBoardID.size() != fFileName.size())
+         throw std::invalid_argument("Provide one unique InputBoardIDs entry per InputFiles entry");
+      std::set<int> uniqueBoards;
+      std::vector<std::uint16_t> boards;
+      std::vector<std::string> paths;
+      for (std::size_t i = 0; i < fBoardID.size(); ++i) {
+         if (fBoardID[i] < 0 || fBoardID[i] > 0xffff || !uniqueBoards.insert(fBoardID[i]).second)
+            throw std::invalid_argument("InputBoardIDs must be unique and in 0..65535");
+         boards.push_back(static_cast<std::uint16_t>(fBoardID[i]));
+         paths.emplace_back(fFileName[i].Data());
+      }
+      if (fDecoderVersion != 1) throw std::invalid_argument("Only DecoderVersion=1 is supported");
+      if (fReadChunkBytes <= 0 || fMaxWorkers <= 0 || fReadRoundPauseMs < 0)
+         throw std::invalid_argument("ReadChunkBytes/MaxWorkers must be positive; ReadRoundPauseMs nonnegative");
+      if (fEventWindow < 0 || fEventWindowBefore < 0 || fEventWindowAfter < -1 ||
+          fExpectedChipMask <= 0 || fExpectedChipMask > 0xff || fMaxBufferedWaveforms <= 0)
+         throw std::invalid_argument("Invalid event windows, ExpectedChipMask (1..255) or MaxBufferedWaveforms");
+      fEventBuilder.Reset(fEventWindowBefore, fEventWindowAfter < 0 ? fEventWindow : fEventWindowAfter,
+                          fExpectedChipMask, fMaxBufferedWaveforms, boards);
+      fWaveformBuilder.Reset();
+      fUnbuilt.clear();
+      fEmittedEvents = fMissingStartGroups = fDecodedBlocks = fRejectedBlocks = fDroppedBytes = 0;
+      fInputPaths = paths;
+      fInputBoards = boards;
+      fResetEpochs = samidare::TSamidareResetEpochs{};
+      if (fBuildEvents) {
+         Info("Init", "Scanning startup reset boundaries; sources without a regression are treated as post-reset");
+         samidare::TSamidareMultiFileReader scan(paths, boards, fReadChunkBytes, fMaxWorkers);
+         while (true) {
+            const auto batches = scan.NextBatch();
+            if (batches.empty()) break;
+            for (const auto &batch : batches)
+               for (const auto &block : batch.blocks) fResetEpochs.Scan(block);
+         }
+      }
+      fResetEpoch = fBuildEvents && fResetEpochs.HasReset() ? 0 : 1;
+      StartEpoch();
+      delete fChannelWaveforms;
+      fChannelWaveforms = new TClonesArray("art::TSamidareRawDataFadc");
+      col->Add(fNameWaveforms, fChannelWaveforms, fOutputIsTransparent || !fStoreWaveforms);
+      fEventHeader->SetEventNumber(0);
+      fEventHeader->SetEventNumberTotal(0);
+      Info("Init", "%zu inputs; workers=%d chunk=%d bytes; event window=[-%ld,+%ld] ticks",
+           paths.size(), fMaxWorkers, fReadChunkBytes, fEventWindowBefore,
+           fEventWindowAfter < 0 ? fEventWindow : fEventWindowAfter);
+   } catch (const std::exception &error) {
+      SetStateError(error.what());
+   }
+}
 
-         block.boardId = fCurrentBoardID;
-         ++fDecodedBlocks;
+void TSamidareEventStore::QueueCompletedWaveforms()
+{
+   samidare::TWaveformGroup wave;
+   while (fWaveformBuilder.Pop(wave)) {
+      if (fBuildEvents) {
+         if (!wave.HasStart()) { ++fMissingStartGroups; continue; }
+         fEventBuilder.Push(std::move(wave));
+      } else {
+         if (fUnbuilt.size() >= static_cast<std::size_t>(fMaxBufferedWaveforms))
+            throw std::runtime_error("MaxBufferedWaveforms exceeded; reduce ReadChunkBytes");
+         fUnbuilt.push_back(std::move(wave));
+      }
+   }
+}
+
+void TSamidareEventStore::StartEpoch()
+{
+   Info("StartEpoch", "Processing reset epoch %u", fResetEpoch);
+   fReader = std::make_unique<samidare::TSamidareMultiFileReader>(
+      fInputPaths, fInputBoards, fReadChunkBytes, fMaxWorkers, fReadRoundPauseMs);
+   fResetEpochs.Rewind();
+   fWaveformBuilder.Reset();
+   fEventBuilder.Reset(fEventWindowBefore, fEventWindowAfter < 0 ? fEventWindow : fEventWindowAfter,
+                       fExpectedChipMask, fMaxBufferedWaveforms, fInputBoards);
+   if (fBuildEvents && fResetEpoch == 0)
+      for (auto board : fInputBoards)
+         for (unsigned chip = 0; chip < 8; ++chip) {
+            const samidare::TSourceKey key{board, static_cast<std::uint8_t>(chip)};
+            if (!fResetEpochs.HasReset(key)) fEventBuilder.FinishSource(key);
+         }
+}
+
+bool TSamidareEventStore::ReadNextBatch()
+{
+   const auto batches = fReader->NextBatch(fBuildEvents ? fEventBuilder.WaitingBoards() : std::vector<std::uint16_t>{});
+   if (batches.empty()) {
+      // Process drains all pending events before requesting another batch.
+      if (fBuildEvents && fResetEpoch == 0) {
+         fResetEpoch = 1;
+         StartEpoch();
          return true;
       }
-
-      if (pop == samidare::TSamidareStreamParser::EPopResult::kEndOfInput) {
-         Info("ReadNextDecodedBlock", "file parser: corrupt=%llu dropped_bytes=%llu",
-              static_cast<unsigned long long>(fStreamParser.CorruptCandidates()),
-              static_cast<unsigned long long>(fStreamParser.DroppedBytes()));
-         return false;
-      }
-
-      // kNeedMoreData
-      ReadMoreBytes();
+      return false;
    }
+   for (const auto &batch : batches) {
+      // Each accepted block belongs to one epoch; count parser diagnostics once.
+      if (fResetEpoch == 1) {
+         fRejectedBlocks += batch.rejected;
+         fDroppedBytes += batch.droppedBytes;
+      }
+      for (const auto &block : batch.blocks) {
+         if (fBuildEvents && fResetEpochs.Epoch(block) != fResetEpoch) {
+            if (fResetEpoch == 0) {
+               const samidare::TSourceKey key{block.boardId, block.chip};
+               fWaveformBuilder.FlushSource(key);
+               QueueCompletedWaveforms();
+               fEventBuilder.FinishSource(key);
+            }
+            continue;
+         }
+         ++fDecodedBlocks;
+         if (block.chip >= 8) throw std::runtime_error("V1 chip ID outside supported range 0..7");
+         if (fBuildEvents) fEventBuilder.Observe(block);
+         fWaveformBuilder.Push(block);
+         QueueCompletedWaveforms();
+      }
+      if (batch.finished) {
+         const auto board = static_cast<std::uint16_t>(fBoardID[batch.fileIndex]);
+         fWaveformBuilder.FlushBoard(board);
+         QueueCompletedWaveforms();
+         fEventBuilder.FinishBoard(board);
+      }
+   }
+   return true;
 }
 
-void TSamidareEventStore::EmitCompletedWaveform(
-   const samidare::TWaveformGroup &waveform)
+void TSamidareEventStore::EmitCompletedWaveform(const samidare::TWaveformGroup &waveform)
 {
-   const Int_t segid = waveform.key.boardId;
-
-   TObjArray *seg = fSegmentedData->FindSegmentByID(segid);
-   if (!seg) seg = fSegmentedData->NewSegment(segid);
-
+   for (const auto &adc : waveform.adc) {
+      if (adc.size() != waveform.sampleNumbers.size() || adc.size() != waveform.timestamps.size())
+         throw std::invalid_argument("Samidare waveform: inconsistent sample counts");
+      if (adc.size() > 256) throw std::length_error("Samidare waveform: exceeds 256 samples");
+   }
+   TObjArray *seg = fSegmentedData->FindSegmentByID(waveform.key.boardId);
+   if (!seg) seg = fSegmentedData->NewSegment(waveform.key.boardId);
    for (std::size_t ch = 0; ch < samidare::kNumChannels; ++ch) {
-      auto *channel = static_cast<TSamidareWaveform *>(
+      auto *channel = static_cast<TSamidareRawDataFadc *>(
          fChannelWaveforms->ConstructedAt(fChannelWaveforms->GetEntriesFast()));
-      channel->Assign(waveform, ch);
+      channel->Clear();
+      channel->SetSegInfo(waveform.key.boardId, waveform.key.chip, static_cast<Int_t>(ch));
+      channel->SetFadcInfo64(waveform.timestamps.empty() ? 0 : waveform.timestamps.front(), 0, waveform.quality);
+      const auto &adc = waveform.adc.at(ch);
+      for (std::size_t i = 0; i < adc.size(); ++i) {
+         channel->Add(adc[i]);
+         channel->GetClock()[i] = waveform.sampleNumbers.at(i);
+      }
       seg->Add(channel);
    }
-
-
-}
-
-void TSamidareEventStore::ResetFileBuilders()
-{
-   fWaveformBuilder.Reset();
-   fEventBuilder.Reset(static_cast<std::uint64_t>(fEventWindow),
-                       static_cast<unsigned>(fExpectedChipMask),
-                       static_cast<std::size_t>(fMaxBufferedWaveforms));
-   fFileFinished = false;
 }
 
 void TSamidareEventStore::EmitEvent(const samidare::TWaveformEvent &event)
 {
    for (const auto &wave : event.waveforms) EmitCompletedWaveform(wave);
    fEventHeader->SetTimestamp(event.timestamp);
-   if (fBuildEvents && fEmittedEvents) fEventHeader->IncrementEventNumber();
-   fEventInfo->eventNumber = fBuildEvents ? fEmittedEvents : 0;
+   if (fEmittedEvents) fEventHeader->IncrementEventNumber();
+   fEventInfo->eventNumber = fEmittedEvents;
    fEventInfo->timestamp = event.timestamp;
-   fEventInfo->inputFileIndex = static_cast<UInt_t>(fCurrentFileIndex - 1);
-   fEventInfo->boardId = fCurrentBoardID;
+   const auto anchorBoard = event.waveforms.front().key.boardId;
+   fEventInfo->inputFileIndex = std::find(fBoardID.begin(), fBoardID.end(), anchorBoard) - fBoardID.begin();
+   fEventInfo->boardId = anchorBoard;
+   fEventInfo->hardwareBoardIds = fHardwareBoardIDs;
    fEventInfo->chipMask = event.chipMask;
-   fEventInfo->missingChipMask = static_cast<unsigned>(fExpectedChipMask) & ~event.chipMask;
+   fEventInfo->missingChipMask = 0;
+   for (auto board : fBoardID) {
+      unsigned mask = 0;
+      for (const auto &wave : event.waveforms)
+         if (wave.key.boardId == board) mask |= 1u << wave.key.chip;
+      fEventInfo->boardIds.push_back(board);
+      fEventInfo->boardChipMasks.push_back(mask);
+      const unsigned missing = static_cast<unsigned>(fExpectedChipMask) & ~mask;
+      fEventInfo->boardMissingChipMasks.push_back(missing);
+      fEventInfo->missingChipMask |= missing;
+   }
    fEventInfo->quality = event.quality;
-   fEventInfo->complete = event.chipMask == static_cast<unsigned>(fExpectedChipMask);
+   fEventInfo->complete = fEventInfo->missingChipMask == 0;
    fEventInfo->ambiguous = event.ambiguous;
    fEventInfo->built = fBuildEvents;
+   fEventInfo->resetEpoch = fBuildEvents ? static_cast<Int_t>(fResetEpoch) : -1;
    ++fEmittedEvents;
 }
 
 void TSamidareEventStore::Process()
 {
+   if (IsError() || !fReader) { SetStopEvent(); SetStopLoop(); return; }
    fSegmentedData->Clear("C");
    fChannelWaveforms->Clear("C");
    *fEventInfo = TSamidareEventInfo{};
    try {
-      while (!IsError()) {
-         samidare::TWaveformGroup waveform;
-         while (fWaveformBuilder.Pop(waveform)) {
-            if (!fBuildEvents) {
-               samidare::TWaveformEvent event;
-               event.timestamp = waveform.timestamps.front();
-               event.chipMask = waveform.key.chip < 8 ? 1u << waveform.key.chip : 0;
-               event.quality = waveform.quality;
-               event.waveforms.push_back(std::move(waveform));
-               EmitEvent(event);
-               return;
-            }
-            if (!waveform.HasStart()) { ++fMissingStartGroups; continue; }
-            fEventBuilder.Push(std::move(waveform));
+      while (true) {
+         samidare::TWaveformEvent event;
+         if (fBuildEvents && fEventBuilder.Pop(event)) {
+            EmitEvent(event);
+            return;
          }
-         if (fBuildEvents) {
-            if (fFileFinished) fEventBuilder.Finish();
-            samidare::TWaveformEvent event;
-            if (fEventBuilder.Pop(event)) {
-               EmitEvent(event);
-               return;
-            }
+         if (!fBuildEvents && !fUnbuilt.empty()) {
+            auto wave = std::move(fUnbuilt.front());
+            fUnbuilt.pop_front();
+            event.timestamp = wave.timestamps.front();
+            event.chipMask = 1u << wave.key.chip;
+            event.quality = wave.quality;
+            event.waveforms.push_back(std::move(wave));
+            EmitEvent(event);
+            return;
          }
-         if (fFileFinished) {
-            if (!OpenNextInputFile()) break;
-            fStreamParser.Reset();
-            ResetFileBuilders();
-         }
-         samidare::TSamidareBlock block;
-         if (ReadNextDecodedBlock(block)) {
-            if (fBuildEvents) fEventBuilder.Observe(block);
-            fWaveformBuilder.Push(block);
-         } else {
-            if (IsError()) break;
-            fWaveformBuilder.Flush();
-            fFileFinished = true;
-         }
+         if (!ReadNextBatch()) break;
       }
    } catch (const std::exception &error) {
       SetStateError(error.what());
    }
    if (IsError()) Error("Process", "%s", GetErrorMessage());
-   else Info("Process", "end of input: decoded=%llu rejected=%llu entries=%llu missing_start_groups=%llu",
+   else Info("Process", "end of input: decoded=%llu rejected=%llu dropped_bytes=%llu entries=%llu missing_start_groups=%llu",
              static_cast<unsigned long long>(fDecodedBlocks),
              static_cast<unsigned long long>(fRejectedBlocks),
+             static_cast<unsigned long long>(fDroppedBytes),
              static_cast<unsigned long long>(fEmittedEvents),
              static_cast<unsigned long long>(fMissingStartGroups));
+   fReader.reset();
    SetStopEvent();
    SetStopLoop();
    SetEndOfRun();

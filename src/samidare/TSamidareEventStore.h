@@ -3,96 +3,64 @@
 
 #include "IEventStore.h"
 #include "TProcessor.h"
-
-#include "TSamidareBlock.h"
-#include "TSamidareStreamParser.h"
 #include "TSamidareWaveformBuilder.h"
 #include "TSamidareStreamingEventBuilder.h"
-
-#include <array>
-#include <cstdint>
-#include <deque>
-#include <fstream>
-#include <map>
+#include "TSamidareResetEpochs.h"
 #include <memory>
-#include <vector>
 
 namespace art {
 class TEventHeader;
 class TSamidareEventInfo;
 class TSegmentedData;
-namespace samidare { class ISamidareDecoder; }
+namespace samidare { class TSamidareMultiFileReader; }
 }
-
 class TClonesArray;
 
 namespace art {
-
 class TSamidareEventStore : public TProcessor, public IEventStore {
 public:
    TSamidareEventStore();
    ~TSamidareEventStore() override;
-
    TSamidareEventStore(const TSamidareEventStore &) = delete;
    TSamidareEventStore &operator=(const TSamidareEventStore &) = delete;
-
    void Init(TEventCollection *col) override;
    void Process() override;
-
    Int_t GetRunNumber() const override { return 0; }
    const char *GetRunName() const override { return "samidare"; }
 
 private:
-   bool OpenNextInputFile();
-   bool ReadMoreBytes();
-   bool ReadNextDecodedBlock(samidare::TSamidareBlock &block);
-
+   bool ReadNextBatch();
+   void QueueCompletedWaveforms();
    void EmitCompletedWaveform(const samidare::TWaveformGroup &waveform);
    void EmitEvent(const samidare::TWaveformEvent &event);
-   void ResetFileBuilders();
+   void StartEpoch();
 
-
-private:
    StringVec_t fFileName;
    IntVec_t fBoardID;
-   TString fNameSegmented;
-   TString fNameEventHeader;
-   TString fNameWaveforms;
-   Bool_t fStoreWaveforms;
-   TClonesArray *fChannelWaveforms = nullptr; //!
-   Int_t fDecoderVersion;
-   Int_t fReadChunkBytes;
-   Bool_t fBuildEvents;
-   Long_t fEventWindow;
-   Int_t fExpectedChipMask;
-   Int_t fMaxBufferedWaveforms;
-   TString fNameEventInfo;
-   TSamidareEventInfo *fEventInfo = nullptr; //!
+   TString fMapConfig;
+   std::vector<ULong64_t> fHardwareBoardIDs; //!
+   TString fNameSegmented, fNameEventHeader, fNameWaveforms, fNameEventInfo;
+   Bool_t fStoreWaveforms, fBuildEvents;
+   Int_t fDecoderVersion, fReadChunkBytes, fMaxWorkers, fMaxInputFiles, fReadRoundPauseMs;
+   Long_t fEventWindow, fEventWindowBefore, fEventWindowAfter;
+   Int_t fExpectedChipMask, fMaxBufferedWaveforms;
 
+   TClonesArray *fChannelWaveforms = nullptr; //!
+   TSamidareEventInfo *fEventInfo = nullptr; //!
    TSegmentedData *fSegmentedData = nullptr; //!
    TEventHeader *fEventHeader = nullptr; //!
-
-   std::unique_ptr<samidare::ISamidareDecoder> fDecoder; //!
-   samidare::TSamidareStreamParser fStreamParser; //!
-
-   std::size_t fCurrentFileIndex = 0; //!
-   std::ifstream fInput; //!
-   std::uint16_t fCurrentBoardID = 0; //!
-
+   std::unique_ptr<samidare::TSamidareMultiFileReader> fReader; //!
    samidare::TSamidareWaveformBuilder fWaveformBuilder; //!
    samidare::TSamidareStreamingEventBuilder fEventBuilder; //!
+   samidare::TSamidareResetEpochs fResetEpochs; //!
+   std::vector<std::string> fInputPaths; //!
+   std::vector<std::uint16_t> fInputBoards; //!
+   unsigned fResetEpoch = 1; //!
+   std::deque<samidare::TWaveformGroup> fUnbuilt; //!
+   std::uint64_t fEmittedEvents = 0, fMissingStartGroups = 0; //!
+   std::uint64_t fDecodedBlocks = 0, fRejectedBlocks = 0, fDroppedBytes = 0; //!
 
-   bool fAllInputFinished = false; //!
-   bool fFileFinished = false; //!
-   std::uint64_t fEmittedEvents = 0; //!
-   std::uint64_t fMissingStartGroups = 0; //!
-
-   std::uint64_t fDecodedBlocks = 0; //!
-   std::uint64_t fRejectedBlocks = 0; //!
-
-   ClassDefOverride(TSamidareEventStore, 3)
+   ClassDefOverride(TSamidareEventStore, 4)
 };
-
 } // namespace art
-
 #endif

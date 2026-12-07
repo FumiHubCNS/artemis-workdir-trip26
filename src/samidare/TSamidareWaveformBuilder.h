@@ -14,7 +14,7 @@ enum EWaveformQuality : std::uint32_t {
    kMissingStart = 1u << 0,
    kSampleDiscontinuity = 1u << 1,
    kTimestampRegression = 1u << 2,
-   kEndOfInput = 1u << 3, // end is unconfirmed without the next sample zero
+   kEndOfInput = 1u << 3, // EOF/reset-epoch end; no next sample zero in this epoch
    kSafetyLimit = 1u << 4
 };
 
@@ -34,7 +34,8 @@ struct TWaveformGroup {
    bool HasStart() const { return !(quality & kMissingStart); }
 };
 
-// One ordered stream per (board,chip). V1: sample zero starts a new acquisition.
+// One ordered stream per (board,chip). A non-increasing sample starts a new
+// acquisition, matching samidare_lib.get_raw_pulses (including missing zero).
 // No assumed trigger length, timestamp period, or chip interleaving order.
 class TSamidareWaveformBuilder {
 public:
@@ -43,8 +44,10 @@ public:
    {
       const TSourceKey key{block.boardId, block.chip};
       auto it = fActive.find(key);
-      if (it != fActive.end() && (block.sample == 0 || it->second.timestamps.size() >= 256)) {
-         if (block.sample != 0) it->second.quality |= kSafetyLimit;
+      if (it != fActive.end() && (block.sample <= it->second.sampleNumbers.back() ||
+                                it->second.timestamps.size() >= 256)) {
+         if (it->second.timestamps.size() >= 256 && block.sample > it->second.sampleNumbers.back())
+            it->second.quality |= kSafetyLimit;
          Finish(it);
       }
       auto &wave = fActive[key];
@@ -67,6 +70,22 @@ public:
          it->second.quality |= kEndOfInput;
          Finish(it);
       }
+   }
+   void FlushBoard(std::uint16_t board)
+   {
+      for (auto it = fActive.begin(); it != fActive.end();) {
+         if (it->first.boardId != board) { ++it; continue; }
+         it->second.quality |= kEndOfInput;
+         auto done = it++;
+         Finish(done);
+      }
+   }
+   void FlushSource(TSourceKey key)
+   {
+      auto it = fActive.find(key);
+      if (it == fActive.end()) return;
+      it->second.quality |= kEndOfInput;
+      Finish(it);
    }
    bool Pop(TWaveformGroup &wave)
    {

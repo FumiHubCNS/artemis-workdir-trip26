@@ -8,7 +8,7 @@ Processor:
       Type: art::TTreeProjection  # [TString] type(class) of parameter
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
-        Branch: at
+        Branch: @Name@_raw
 
   - name: MyTTreeProjectionProcessor_atsub
     type: art::TTreeProjectionProcessor
@@ -19,7 +19,7 @@ Processor:
       Type: art::TTreeProjection  # [TString] type(class) of parameter
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
-        Branch: ataub
+        Branch: @Name@_sub
 
   - name: MyTTreeProjectionProcessor_atpulse
     type: art::TTreeProjectionProcessor
@@ -30,5 +30,4 @@ Processor:
       Type: art::TTreeProjection  # [TString] type(class) of parameter
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
-        Branch: atpulse
-
+        Branch: @Name@_pulse

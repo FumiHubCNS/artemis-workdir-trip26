@@ -13,3 +13,34 @@ Processor:
       DriftVelocity:  0.796877886
       LongDiffCoeff:  0.030380245
       TransDiffCoeff: 0.036 #0.043711114
+
+### ReadoutPad 
+  - name: padaligntpc
+    type: art::TCatReadoutPadConditionProcessor
+    parameter:
+      Type: 11
+      OutputName: recoil_pad
+
+  - name: padalignbeamup
+    type: art::TBeamReadoutPadConditionProcessor
+    parameter:
+      Type: 33
+      OutputName: beam_u_pad
+      ModuleFlipX: [1, 0]
+      ModuleOffsetX: [0, 0]
+      ModuleOffsetZ: [0, 10]
+
+  - name: padalignbeamdown
+    type: art::TBeamReadoutPadConditionProcessor
+    parameter:
+      Type: 33
+      OutputName: beam_d_pad
+      ModuleFlipX: [0]
+      ModuleOffsetX: [0]
+      ModuleOffsetZ: [0]
+
+  - name: padalignssd
+    type: art::TCatCribSSDPadConditionProcessor
+    parameter:
+      Type: 1
+      OutputName: si_pad

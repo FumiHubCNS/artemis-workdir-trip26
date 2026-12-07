@@ -1,0 +1,84 @@
+Anchor:
+  - &treeout output/@NAME@_@NUM@.tree.root
+  - &histout output/@NAME@_@NUM@.hist.root
+
+Processor:
+  - name: timer
+    type: art::TTimerProcessor
+
+  # parameter file
+  - include: ./inc/parameters.inc.yaml
+
+  # event store file
+  - include:
+      name: ./inc/samidare_decode.inc.yaml
+      replace:
+        NAME: @NAME@
+        NUM: @NUM@
+
+  # map file
+  - name: mapper
+    type: art::TSamidareMappingProcessor
+    parameter:
+      OutputTransparency: 1
+      MapConfig: conf/mapper.conf
+
+  # main part
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace:
+        Name: recoil
+        CatID: 60
+        ReadoutPad: recoil_pad
+
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace:
+        Name: beam_u
+        CatID: 61
+        ReadoutPad: beam_u_pad
+
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace:
+        Name: beam_d
+        CatID: 62
+        ReadoutPad: beam_d_pad
+
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace:
+        Name: si
+        CatID: 63
+        ReadoutPad: si_pad
+
+  # histogram file
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace:
+        Name: recoil
+        Output: *histout
+
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace:
+        Name: beam_u
+        Output: *histout
+
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace:
+        Name: beam_d
+        Output: *histout
+
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace:
+        Name: si
+        Output: *histout
+
+  # output file 
+  - name: outputtree
+    type: art::TOutputTreeProcessor
+    parameter:
+      FileName: *treeout

@@ -4,6 +4,7 @@
 #include "TProcessor.h"
 
 class TClonesArray;
+class TObjArray;
 
 namespace art {
 
@@ -20,6 +21,8 @@ public:
 private:
    StringVec_t fInputColName;
    TString fOutputColName;
+   TString fReadoutPadName;
+   TObjArray *fPads = nullptr; //! borrowed condition data
 
    Int_t fCatID;
    Int_t fDataType;
@@ -27,7 +30,7 @@ private:
    TCategorizedData **fCategorized = nullptr; //!
    TClonesArray *fOutput = nullptr; //!
 
-   ClassDef(TSamidarePulseShapeProcessor, 1)
+   ClassDefOverride(TSamidarePulseShapeProcessor, 2)
 };
 
 } // namespace art
