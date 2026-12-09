@@ -211,3 +211,113 @@ Artemis本体のMPI有無に依存しない任意ビルドのツールで、MPI�
 独立収録の出力を混ぜて時刻だけでイベントビルドしないこと。
 2ファイル・2rankの合成データでシリアル処理との一致を確認済み。
 EOFをまたぐ分割データの並列化や、単一ストリームのMPI分散は未実装。
+
+## シフト中のファイル追記監視
+
+`macro/shift.C` と専用の `art::TSamidareShiftEventStore` を使う。
+既存の `TSamidareEventStore` / `TSamidareMultiFileReader` は変更しない。
+シフト専用のファイル入力は `TSamidareShiftReader.h` に分離し、バイナリの解析・
+波形再構成・時刻照合には共通のヘルパーを使う。将来の共有メモリ入力は、この
+一時的なファイル監視とは別の入力プロセッサーとして実装できる。
+
+```sh
+bash scripts/build.sh samidare
+artemis -l
+```
+
+Artemisプロンプトで一度実行する（`-q` で直後に終了させない）。
+
+```cpp
+.L macro/shift.C
+shift();
+// 終了時：現在のファイルサイズまで読み、保留波形・イベントを保存して停止
+shift_stop();
+```
+
+`shift(input="rawdata", output="output", pollMs=1000, settleMs=3000,
+steering="steering/shift.tmpl.yaml", boardGroups="all",
+boardFile="conf/map/samidare/board_id.csv")`。
+起動済みの解析ループがある場合は先に終了する。シフト監視中は通常の
+`add` / `resume` / `terminate` を併用せず、終了には `shift_stop()` を使う。
+単一プロセスで実行し、`mpirun -np 2` 等で同じ入力を重複監視しない。
+
+### Runと入力ボード
+
+ファイル名は `<RunName>_<16進ボードID>.bin`。
+最後の `_` より前をすべてRunNameにする。例えば
+`SSD_test_015_2F2BFA0C2A.bin` と `SSD_test_015_2F2BFA0C16.bin` は
+同じ `SSD_test_015` として同時に処理する。ディレクトリの直下だけを監視する。
+
+**参加ボードはあらかじめ固定する。** 起動時に `boardFile` のCSVを読み、
+`detector_name` が第6引数 `boardGroups` に一致する行の `board_id` を使用する。
+既定の `all` は全ボード、`recoil` はrecoilのみ、`recoil beam` は両方。
+複数の分類は空白で区切る。分類名は大文字・小文字を区別する。
+空の選択、未知の分類、読めないCSV、不正または重複したIDは開始前にエラーにする。
+監視中にCSVを編集しても参加ボードは変わらない。
+
+```cpp
+shift(); // all: 全ボード
+shift("rawdata", "output", 1000, 3000, "steering/shift.tmpl.yaml", "recoil");
+shift("rawdata", "output", 1000, 3000, "steering/shift.tmpl.yaml", "recoil beam");
+shift("rawdata", "output", 1000, 3000, "steering/shift.tmpl.yaml", "ssd");
+// 上記はそれぞれ独立した起動例。停止してから次を実行する。
+```
+
+参加ボードのファイルが遅れて作られても、同じRunNameなら先頭から取り込む。
+未到着のボードや止まったチップがある間は時刻照合の確定を待つ。
+期待ボード以外のファイルが現れた場合は停止する。参加ボードを途中で増減すると
+既に出力したイベントの意味が変わるため、その場合は別RunNameで収録する。
+チップ数・照合窓・バッファ上限は `steering/shift.tmpl.yaml` で設定する。
+
+### 追記・切り替え・保存
+
+- 起動時は更新日時が最新のRunを**先頭から**解析する。既存の古いRunは処理しない。
+  入力が空なら新しいRunを待つ。
+- 同じRunではファイルごとの読み込み位置・途中フレーム・保留波形を維持し、
+  追記分だけを読む。待機だけではヒストグラムやTTreeを埋めない。
+- EOFは待機であり終了ではない。最後の波形は通常、次の波形開始で確定する。
+  このため表示には波形完成・全参加ソースの時刻進行までの遅延がある。
+- 新しいRunNameを検出してから `settleMs` が経過し、旧Runの全ファイルが
+  `settleMs` 以上変化しなければ切り替える。旧Runのサイズをその時点で固定し、
+  残りを読み切って末尾波形をEOF品質フラグ付きで確定し、保存・終了する。
+  次Runではイベント番号・ヒストグラム・出力を新しくする。
+- 監視開始後に見つかった複数Runは順に処理する。既に処理したRunNameに
+  更新日時だけで戻ることはない。
+- `catm.tmpl.yaml` と同じ `output/<RunName>.tree.root` と
+  `output/<RunName>.hist.root` に保存する。例えば `SSD_test_015` なら
+  `output/SSD_test_015.tree.root` と `output/SSD_test_015.hist.root`。
+  第2引数で保存ディレクトリを変更できる。MPI対応Artemisでは両方にrank番号
+  （例：`.root0`）が付く。同名の既存出力は上書きする。
+  steeringの `treeout` / `histout` アンカーで保存先を渡し、オフライン解析と
+  同じプロセッサーで保存する。
+- 解析はROOTの同期タイマーから短い区間ごとに行い、その都度TTreeと累積ヒストグラムを
+  保存する。データが変わらない待機中は保存を繰り返さない。`SliceMs` は入力・イベント処理の
+  区切りであり、ROOTの保存時間やArtemis内部の待ち時間を含む厳密な応答時間上限ではない。
+
+### この一時実装の条件
+
+DAQからの終了通知はないため、Run切り替えの判定は「新Runの存在＋旧Runの静止時間」
+による推定。DAQ側の遅延書き込みより長い `settleMs` を設定する。
+切り替え時の固定サイズより後の旧Runへの追記は処理しない。
+RunNameは収録ごとに一意とし、追記専用のファイルとして扱う。同じパスの置換・
+サイズ縮小を検出したら停止する（同一inodeの同サイズ上書きは検出保証なし）。
+
+オンライン入力では既存のオフライン版のような全ファイル事前走査を行わない。
+**同一Run内でチップのsample=0時刻が逆行した場合はエラー停止する。**
+起動時リセットを含む収録のepoch分離は既存のオフライン版を使う。
+監視プロセス再起動後の読み込み位置復元は実装していない。再起動では最新Runを
+先頭から再解析し、同名のROOTファイルを上書きする。オフライン解析の結果を
+残したい場合や同時実行する場合は、第2引数に別の保存ディレクトリを指定する。
+
+検証：
+
+```sh
+ctest --test-dir src/samidare/build --output-on-failure
+artemis -l -b -q src/samidare/tests/shift_macro.C
+```
+
+`shift` テストは全フレーム分割位置での追記、遅れて現れるボード、EOF待機、
+終了時の残データ、オフライン版との波形内容一致、置換・切り詰め検出を確認する。
+`shift_macro.C` は2つのRunの切り替え、累積ヒストグラム・TTreeの件数、
+待機中の二重計上防止と正常停止を一時ディレクトリの合成データで確認する。
+EOF待機を含む監視なので、実データの書き込み速度での負荷試験は別途必要。

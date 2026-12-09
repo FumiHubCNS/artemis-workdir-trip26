@@ -36,7 +36,8 @@ catid pad_id board_id chip channel
 `samidareEventInfo.hardwareBoardIds` に実機IDの整数値を入力ファイル順で保存する。
 `boardIds` と `boardId` は内部 SegID。マップ内のボード集合が変わると内部 SegID は
 変わり得るので、実機の識別には `hardwareBoardIds` を使う。
-`board-ids.csv` は実機ID・IP・検出器の参照表であり、手動設定には使わない。
+`board_id.csv` は実機ID・IP・検出器の参照表。`shift()` はこの表を起動時に読み、
+`detector_name`（`recoil`、`beam`、`ssd`）で参加ボードを固定する。
 
 旧 `samidare.standalone.map` は標準 RIDF mapper 用。新形式と混在させない。
 

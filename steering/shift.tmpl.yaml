@@ -1,0 +1,61 @@
+# Temporary shift analysis, independent of the offline event store.
+# Substitution values are supplied by macro/shift.C (including YAML quoting).
+Anchor:
+  - &treeout @TREE_FILE@  # output/<RunName>.tree.root
+  - &histout @HIST_FILE@  # output/<RunName>.hist.root
+
+Processor:
+  - include: ./inc/parameters.inc.yaml
+
+  - name: shift_input
+    type: art::TSamidareShiftEventStore
+    parameter:
+      InputDirectory: @INPUT_DIRECTORY@
+      RunName: @RUN_NAME@
+      ExpectedBoards: @EXPECTED_BOARDS@
+      MapConfig: conf/mapper.conf
+      ExpectedChipMask: 15
+      EventWindowBefore: 1
+      EventWindowAfter: 1
+      ReadChunkBytes: 65536
+      MaxBufferedWaveforms: 32768
+      SliceMs: 100
+      StoreWaveforms: 0
+
+  - name: mapper
+    type: art::TSamidareMappingProcessor
+    parameter:
+      OutputTransparency: 1
+      MapConfig: conf/mapper.conf
+
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace: {Name: recoil, CatID: 60, ReadoutPad: recoil_pad}
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace: {Name: beam_u, CatID: 61, ReadoutPad: beam_u_pad}
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace: {Name: beam_d, CatID: 62, ReadoutPad: beam_d_pad}
+  - include:
+      name: ./inc/samidare_event.inc.yaml
+      replace: {Name: si, CatID: 63, ReadoutPad: si_pad}
+
+  # Save through the same processors as catm.tmpl.yaml, after each analysis slice.
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace: {Name: recoil, Output: *histout}
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace: {Name: beam_u, Output: *histout}
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace: {Name: beam_d, Output: *histout}
+  - include:
+      name: ./inc/histograms.inc.yaml
+      replace: {Name: si, Output: *histout}
+
+  - name: outputtree
+    type: art::TOutputTreeProcessor
+    parameter:
+      FileName: *treeout

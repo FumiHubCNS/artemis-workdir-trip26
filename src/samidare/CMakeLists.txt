@@ -109,6 +109,7 @@ foreach(source IN LISTS USER_LIBRARY_SOURCES)
   endif()
 
   if(class_name STREQUAL "TSamidareEventStore"
+     OR class_name STREQUAL "TSamidareShiftEventStore"
      OR class_name STREQUAL "TSamidareRawDataFadc"
      OR class_name STREQUAL "TSamidareMappingProcessor"
      OR class_name STREQUAL "TSamidarePulseShape"
@@ -247,6 +248,18 @@ if(BUILD_TESTING)
   target_compile_options(pipeline_test PRIVATE ${ARTEMIS_CFLAGS})
   target_link_libraries(pipeline_test PRIVATE samidare ${SAMIDARE_SSD_LIBRARY} ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO ROOT::Tree yaml-cpp::yaml-cpp)
   add_test(NAME pipeline COMMAND pipeline_test)
+  add_executable(shift_test tests/shift.cc)
+  target_include_directories(shift_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(shift_test PRIVATE ${ARTEMIS_CFLAGS} -UNDEBUG)
+  target_link_libraries(shift_test PRIVATE samidare ${ARTEMIS_LIBS} ROOT::Core ROOT::RIO yaml-cpp::yaml-cpp)
+  add_test(NAME shift COMMAND shift_test)
+  find_program(SAMIDARE_ARTEMIS_EXECUTABLE NAMES artemis)
+  if(SAMIDARE_ARTEMIS_EXECUTABLE)
+    add_test(NAME shift_macro COMMAND ${SAMIDARE_ARTEMIS_EXECUTABLE}
+      -l -b -q src/samidare/tests/shift_macro.C)
+    set_tests_properties(shift_macro PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.." TIMEOUT 120)
+  endif()
   add_executable(audit_capture tests/audit_capture.cc)
   target_include_directories(audit_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_options(audit_capture PRIVATE ${ARTEMIS_CFLAGS})

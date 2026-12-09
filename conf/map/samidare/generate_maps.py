@@ -77,7 +77,7 @@ def generate(source, destination, beam_down_board):
     writer.writerow(["board_id", "ip_address", "detector_name"])
     for board, info in boards.items():
         writer.writerow([board, info["ip_address"], info["detector_name"]])
-    outputs["board-ids.csv"] = table.getvalue()
+    outputs["board_id.csv"] = table.getvalue()
     outputs["mapper.trip2026.conf"] = (
         "# Paths are relative to the Artemis repository working directory.\n"
         "# TSamidareMappingProcessor format; final column is number of data types.\n"
