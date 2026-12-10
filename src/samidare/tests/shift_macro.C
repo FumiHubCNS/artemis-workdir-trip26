@@ -75,6 +75,8 @@ void shift_macro()
       Check(art::TSamidareShiftEventStore::Current() &&
             std::string(art::TSamidareShiftEventStore::Current()->GetRunName()) == "run_002", "rotation");
       Check(art::TSamidareShiftEventStore::Current()->GetEntries() == 1, "new run reset");
+      Tick(); // Stop while already waiting, with no new file signature.
+      Check(art::TSamidareShiftEventStore::Current()->IsWaiting(), "expected idle before stop");
       shift_stop(); Tick();
       Check(!samidare_shift::monitor->Active(), "stop did not finish");
       Check(art::TLoopManager::Instance()->GetEntries() == 0, "loop not released");

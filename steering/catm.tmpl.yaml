@@ -58,24 +58,32 @@ Processor:
       replace:
         Name: recoil
         Output: *histout
+        MaxID: 4048
+        IDUpper: 4047.5  # MaxID - 0.5
 
   - include:
       name: ./inc/histograms.inc.yaml
       replace:
         Name: beam_u
         Output: *histout
+        MaxID: 120
+        IDUpper: 119.5
 
   - include:
       name: ./inc/histograms.inc.yaml
       replace:
         Name: beam_d
         Output: *histout
+        MaxID: 120
+        IDUpper: 119.5
 
   - include:
       name: ./inc/histograms.inc.yaml
       replace:
         Name: si
         Output: *histout
+        MaxID: 96
+        IDUpper: 95.5
 
   # output file 
   - name: outputtree

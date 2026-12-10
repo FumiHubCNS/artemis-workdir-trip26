@@ -18,6 +18,7 @@ TSamidareShiftEventStore::TSamidareShiftEventStore()
    RegisterProcessorParameter("MapConfig", "Hardware board mapping", fMapConfig, TString("conf/mapper.conf"));
    RegisterOptionalParameter("ExpectedBoards", "Hex board IDs; empty means all boards in MapConfig", fExpectedBoards, StringVec_t{});
    RegisterOptionalParameter("ExpectedChipMask", "Expected chips per board", fMask, 15);
+   RegisterOptionalParameter("EarliestAnchor", "Anchor on earliest pending timestamp instead of first arrival", fEarliestAnchor, kFALSE);
    RegisterOptionalParameter("ReadChunkBytes", "Read bound per input step", fChunkBytes, 65536);
    RegisterOptionalParameter("MaxBufferedWaveforms", "Pending waveform limit", fMaxBuffered, 32768);
    RegisterOptionalParameter("SliceMs", "Yield to ROOT between bounded slices", fSliceMs, 100);
@@ -50,7 +51,7 @@ void TSamidareShiftEventStore::Init(TEventCollection *col)
          if (!hardware.insert(samidare::ParseBoardID(text.Data())).second)
             throw std::invalid_argument("Duplicate ExpectedBoards entry");
       for (auto id : hardware) { fHardware.push_back(id); fBoards.push_back(fMap->Segment(id)); }
-      fEventBuilder.Reset(fBefore, fAfter, fMask, fMaxBuffered, fBoards);
+      fEventBuilder.Reset(fBefore, fAfter, fMask, fMaxBuffered, fBoards, fEarliestAnchor);
       fReader = std::make_unique<samidare::TSamidareShiftReader>(fChunkBytes);
       Discover();
       fWaves = new TClonesArray("art::TSamidareRawDataFadc");
@@ -81,7 +82,7 @@ void TSamidareShiftEventStore::RequestFinish()
 {
    if (fClosing || IsError()) return;
    try {
-      Discover(); fReader->Finish(); fClosing = true;
+      Discover(); fReader->Finish(); fClosing = true; fWaiting = false;
       Info("RequestFinish", "Draining frozen input sizes for %s", fRunName.Data());
    } catch (const std::exception &error) { SetStateError(error.what()); }
 }

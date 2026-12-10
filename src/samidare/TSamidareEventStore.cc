@@ -35,9 +35,10 @@ TSamidareEventStore::TSamidareEventStore()
    RegisterOutputCollection("EventInfo", "Per-board coverage, quality and anchor input index",
                             fNameEventInfo, TString("samidareEventInfo"), &fEventInfo, "art::TSamidareEventInfo");
    RegisterOptionalParameter("BuildEvents", "Match waveforms across all input boards", fBuildEvents, kTRUE);
+   RegisterOptionalParameter("EarliestAnchor", "Anchor on earliest pending timestamp instead of first arrival", fEarliestAnchor, kFALSE);
    RegisterOptionalParameter("EventWindow", "Legacy fallback for EventWindowAfter (DAQ ticks)",
                              fEventWindow, static_cast<Long_t>(0));
-   RegisterOptionalParameter("EventWindowBefore", "Inclusive backward window from first pending arrival, in DAQ ticks",
+   RegisterOptionalParameter("EventWindowBefore", "Inclusive backward window from selected anchor, in DAQ ticks",
                              fEventWindowBefore, static_cast<Long_t>(0));
    RegisterOptionalParameter("EventWindowAfter", "Inclusive forward window; -1 uses legacy EventWindow",
                              fEventWindowAfter, static_cast<Long_t>(-1));
@@ -47,6 +48,8 @@ TSamidareEventStore::TSamidareEventStore()
                              fMaxBufferedWaveforms, 4096);
    RegisterOptionalParameter("DecoderVersion", "Samidare raw format version", fDecoderVersion, 1);
    RegisterOptionalParameter("ReadChunkBytes", "Bytes per file per round", fReadChunkBytes, 64 * 1024);
+   RegisterOptionalParameter("StartupResetScanBytes", "Maximum startup reset prescan bytes per file",
+                             fStartupResetScanBytes, 1024 * 1024);
    RegisterOptionalParameter("MaxWorkers", "Maximum simultaneous read/decode workers per process",
                              fMaxWorkers, 1);
    RegisterOptionalParameter("MaxInputFiles", "Limit open files and per-file waveform memory",
@@ -104,13 +107,15 @@ void TSamidareEventStore::Init(TEventCollection *col)
          paths.emplace_back(fFileName[i].Data());
       }
       if (fDecoderVersion != 1) throw std::invalid_argument("Only DecoderVersion=1 is supported");
+      if (fStartupResetScanBytes <= 0)
+         throw std::invalid_argument("StartupResetScanBytes must be positive");
       if (fReadChunkBytes <= 0 || fMaxWorkers <= 0 || fReadRoundPauseMs < 0)
          throw std::invalid_argument("ReadChunkBytes/MaxWorkers must be positive; ReadRoundPauseMs nonnegative");
       if (fEventWindow < 0 || fEventWindowBefore < 0 || fEventWindowAfter < -1 ||
           fExpectedChipMask <= 0 || fExpectedChipMask > 0xff || fMaxBufferedWaveforms <= 0)
          throw std::invalid_argument("Invalid event windows, ExpectedChipMask (1..255) or MaxBufferedWaveforms");
       fEventBuilder.Reset(fEventWindowBefore, fEventWindowAfter < 0 ? fEventWindow : fEventWindowAfter,
-                          fExpectedChipMask, fMaxBufferedWaveforms, boards);
+                          fExpectedChipMask, fMaxBufferedWaveforms, boards, fEarliestAnchor);
       fWaveformBuilder.Reset();
       fUnbuilt.clear();
       fEmittedEvents = fMissingStartGroups = fDecodedBlocks = fRejectedBlocks = fDroppedBytes = 0;
@@ -118,8 +123,10 @@ void TSamidareEventStore::Init(TEventCollection *col)
       fInputBoards = boards;
       fResetEpochs = samidare::TSamidareResetEpochs{};
       if (fBuildEvents) {
-         Info("Init", "Scanning startup reset boundaries; sources without a regression are treated as post-reset");
-         samidare::TSamidareMultiFileReader scan(paths, boards, fReadChunkBytes, fMaxWorkers);
+         Info("Init", "Scanning first %d bytes per file for startup reset boundaries; sources without a regression are treated as post-reset",
+              fStartupResetScanBytes);
+         samidare::TSamidareMultiFileReader scan(paths, boards, fReadChunkBytes, fMaxWorkers,
+                                                0, fStartupResetScanBytes);
          while (true) {
             const auto batches = scan.NextBatch();
             if (batches.empty()) break;
@@ -165,7 +172,7 @@ void TSamidareEventStore::StartEpoch()
    fResetEpochs.Rewind();
    fWaveformBuilder.Reset();
    fEventBuilder.Reset(fEventWindowBefore, fEventWindowAfter < 0 ? fEventWindow : fEventWindowAfter,
-                       fExpectedChipMask, fMaxBufferedWaveforms, fInputBoards);
+                       fExpectedChipMask, fMaxBufferedWaveforms, fInputBoards, fEarliestAnchor);
    if (fBuildEvents && fResetEpoch == 0)
       for (auto board : fInputBoards)
          for (unsigned chip = 0; chip < 8; ++chip) {

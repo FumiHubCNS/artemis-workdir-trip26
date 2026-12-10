@@ -135,6 +135,23 @@ int main()
          config.string() + "'\nExpectedChipMask: 1\nEventWindowBefore: 1\nEventWindowAfter: 1\nReadChunkBytes: 61\n", col);
       assert(Pump(store, col, condition) == online); // Full ADC content, flags, board IDs and times.
    }
+   // Finish must retain priority reads, and still drain if a board never appeared.
+   {
+      TSamidareShiftReader reader(60); reader.Add(a.string(), 1); reader.Add(b.string(), 2);
+      reader.Finish();
+      while (true) {
+         const auto batch = reader.Next({2});
+         assert(batch.board == 2);
+         if (batch.finished) break;
+      }
+      unsigned blocks = 0;
+      while (!reader.Done()) {
+         const auto batch = reader.Next({99});
+         assert(batch.board == 1);
+         blocks += batch.blocks.size();
+      }
+      assert(blocks == 6);
+   }
    // Explicit finish is a snapshot, not an unbounded chase of the writer.
    {
       TSamidareShiftReader reader(60); reader.Add(a.string(), 1); reader.Finish();

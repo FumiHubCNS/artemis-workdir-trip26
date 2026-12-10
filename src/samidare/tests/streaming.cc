@@ -1,5 +1,6 @@
 #include "TSamidareMultiFileReader.h"
 #include "TSamidareStreamingEventBuilder.h"
+#include "TSamidareResetEpochs.h"
 #include "fixtures.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -26,6 +27,55 @@ TSamidareBlock Start(std::uint16_t board, std::uint64_t time, unsigned chip = 0)
 }
 int main()
 {
+   // Prescan limits apply independently to every file, including partial frames.
+   // Reopening without a limit preserves every block from the beginning.
+   Capture monotonic("bounded-monotonic"), reset("bounded-reset");
+   for (auto time : {100u, 200u, 300u, 400u}) monotonic.Add(0, 0, time);
+   for (auto time : {100u, 200u, 10u, 20u}) reset.Add(0, 0, time);
+   monotonic.Close(); reset.Close();
+   for (auto chunk : {17u, 4096u}) {
+      for (auto workers : {1u, 2u}) {
+         for (auto limit : {120u, 150u, 180u, 1000u}) {
+            TSamidareResetEpochs epochs;
+            TSamidareMultiFileReader scan({monotonic.path, reset.path}, {10, 11}, chunk, workers, 0, limit);
+            std::array<unsigned, 2> counts{};
+            while (true) {
+               const auto batches = scan.NextBatch();
+               if (batches.empty()) break;
+               for (const auto &batch : batches)
+                  for (const auto &item : batch.blocks) {
+                     ++counts[batch.fileIndex];
+                     epochs.Scan(item);
+                  }
+            }
+            const auto expected = std::min(limit / 60, 4u);
+            assert(counts[0] == expected && counts[1] == expected);
+            assert(!epochs.HasReset({10, 0}));
+            assert(epochs.HasReset({11, 0}) == (limit >= 180));
+            epochs.Rewind();
+            TSamidareMultiFileReader reader({monotonic.path, reset.path}, {10, 11}, chunk, workers);
+            counts = {};
+            while (true) {
+               const auto batches = reader.NextBatch();
+               if (batches.empty()) break;
+               for (const auto &batch : batches)
+                  for (const auto &item : batch.blocks) {
+                     const auto index = counts[batch.fileIndex]++;
+                     if (batch.fileIndex == 0) {
+                        assert(item.timestamp == 100 * (index + 1));
+                        assert(epochs.Epoch(item) == 1);
+                     } else if (limit < 180 && index == 2) {
+                        Throws([&] { epochs.Epoch(item); });
+                     } else {
+                        assert(epochs.Epoch(item) == (limit >= 180 && index < 2 ? 0u : 1u));
+                     }
+                  }
+            }
+            assert(counts[0] == 4 && counts[1] == 4);
+         }
+      }
+   }
+
    // Known field boundaries: high timestamp bits and all 32 ADC channels.
    TSamidareDecoderV1 decoder;
    auto frame = Frame(3, 255, (1ULL << 48) - 1);
@@ -102,6 +152,19 @@ int main()
    builder.Reset(10, 10, 1, 4, {0, 1});
    builder.Push(Wave(0, max)); builder.Push(Wave(1, max - 10)); builder.Finish();
    assert(builder.Pop(event) && event.complete);
+
+   // A sparse first board must not retain all earlier dense-board waveforms.
+   builder.Reset(1, 1, 1, 4, {0, 1}, true);
+   builder.Observe(Start(0, 10000)); builder.Push(Wave(0, 10000));
+   builder.Observe(Start(0, 20000));
+   for (unsigned time = 10; time < 1000; time += 10) {
+      builder.Push(Wave(1, time)); builder.Observe(Start(1, time + 10));
+      assert(builder.Pop(event) && event.timestamp == time && event.waveforms.size() == 1);
+      assert(!builder.Pop(event));
+   }
+   builder.Finish();
+   assert(builder.Pop(event) && event.timestamp == 10000);
+   assert(!builder.Pop(event));
 
    // Chunk-level round robin is identical for one or several workers, even
    // when a file ends early and when a frame spans many chunks.

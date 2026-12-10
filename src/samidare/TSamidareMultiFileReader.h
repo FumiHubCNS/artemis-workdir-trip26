@@ -30,8 +30,9 @@ public:
    TSamidareMultiFileReader(const std::vector<std::string> &paths,
                             const std::vector<std::uint16_t> &boards,
                             std::size_t chunkBytes, std::size_t workers,
-                            unsigned roundPauseMs = 0)
-      : fChunkBytes(chunkBytes), fWorkers(workers), fRoundPauseMs(roundPauseMs)
+                            unsigned roundPauseMs = 0, std::size_t maxBytesPerFile = 0)
+      : fChunkBytes(chunkBytes), fWorkers(workers), fRoundPauseMs(roundPauseMs),
+        fMaxBytesPerFile(maxBytesPerFile)
    {
       if (paths.empty() || paths.size() != boards.size() || !chunkBytes || !workers)
          throw std::invalid_argument("Invalid multi-file reader configuration");
@@ -90,18 +91,23 @@ private:
       std::ifstream stream;
       TSamidareStreamParser parser;
       bool finished = false;
+      std::size_t bytesRead = 0;
    };
    Batch ReadChunk(std::size_t index)
    {
       auto &input = *fInputs[index];
       Batch batch;
       batch.fileIndex = index;
-      std::vector<std::uint8_t> bytes(fChunkBytes);
+      // A bounded prescan treats its byte limit as EOF; normal reads are unlimited.
+      const auto size = fMaxBytesPerFile ? std::min(fChunkBytes, fMaxBytesPerFile - input.bytesRead) : fChunkBytes;
+      std::vector<std::uint8_t> bytes(size);
       input.stream.read(reinterpret_cast<char *>(bytes.data()), bytes.size());
       if (input.stream.bad() || (input.stream.fail() && !input.stream.eof()))
          throw std::runtime_error("Error reading input file " + input.path);
       input.parser.Feed(bytes.data(), static_cast<std::size_t>(input.stream.gcount()));
-      if (input.stream.eof()) input.parser.SetEndOfInput();
+      input.bytesRead += static_cast<std::size_t>(input.stream.gcount());
+      if (input.stream.eof() || (fMaxBytesPerFile && input.bytesRead == fMaxBytesPerFile))
+         input.parser.SetEndOfInput();
       const auto dropped = input.parser.DroppedBytes();
       TSamidareDecoderV1 decoder;
       std::vector<std::uint8_t> frame;
@@ -128,6 +134,7 @@ private:
    std::vector<std::unique_ptr<Input>> fInputs;
    std::size_t fChunkBytes, fWorkers, fCursor = 0;
    unsigned fRoundPauseMs;
+   std::size_t fMaxBytesPerFile;
 };
 } }
 #endif

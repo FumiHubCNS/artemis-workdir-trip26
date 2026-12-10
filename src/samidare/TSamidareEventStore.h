@@ -29,6 +29,7 @@ public:
    const char *GetRunName() const override { return "samidare"; }
 
 private:
+   Bool_t fEarliestAnchor = kFALSE;
    bool ReadNextBatch();
    void QueueCompletedWaveforms();
    void EmitCompletedWaveform(const samidare::TWaveformGroup &waveform);
@@ -44,6 +45,7 @@ private:
    Int_t fDecoderVersion, fReadChunkBytes, fMaxWorkers, fMaxInputFiles, fReadRoundPauseMs;
    Long_t fEventWindow, fEventWindowBefore, fEventWindowAfter;
    Int_t fExpectedChipMask, fMaxBufferedWaveforms;
+   Int_t fStartupResetScanBytes;
 
    TClonesArray *fChannelWaveforms = nullptr; //!
    TSamidareEventInfo *fEventInfo = nullptr; //!
@@ -60,7 +62,7 @@ private:
    std::uint64_t fEmittedEvents = 0, fMissingStartGroups = 0; //!
    std::uint64_t fDecodedBlocks = 0, fRejectedBlocks = 0, fDroppedBytes = 0; //!
 
-   ClassDefOverride(TSamidareEventStore, 4)
+   ClassDefOverride(TSamidareEventStore, 6)
 };
 } // namespace art
 #endif

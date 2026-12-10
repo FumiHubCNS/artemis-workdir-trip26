@@ -26,6 +26,7 @@ public:
    bool IsWaiting() const { return fWaiting && !fClosing; }
    static TSamidareShiftEventStore *Current() { return fgCurrent; }
 private:
+   Bool_t fEarliestAnchor = kFALSE;
    static TSamidareShiftEventStore *fgCurrent; //!
    void Discover();
    void QueueWaves();
@@ -49,7 +50,7 @@ private:
    std::chrono::steady_clock::time_point fDeadline; //!
    ULong64_t fEmitted = 0, fDropped = 0, fRejected = 0, fMissingStart = 0; //!
    bool fClosing = false, fFinished = false, fWaiting = false; //!
-   ClassDefOverride(TSamidareShiftEventStore, 1)
+   ClassDefOverride(TSamidareShiftEventStore, 2)
 };
 }
 #endif

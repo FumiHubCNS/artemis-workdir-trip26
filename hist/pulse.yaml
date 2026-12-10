@@ -3,7 +3,7 @@ alias:
 anchor:
   - &ch     ["@Branch@.fCh"       ,   32,   -0.5,   31.5 ]
   - &geo    ["@Branch@.fGeo"      ,    4,   -0.5,    3.5 ]
-  - &id     ["@Branch@.fID"       ,  128,   -0.5,  127.5 ]
+  - &id     ["@Branch@.fID"       , @MaxID@, -0.5, @IDUpper@ ]
   - &sample ["@Branch@.fSample"   ,  500,   -300,   1100 ]
   - &clock  ["@Branch@.fClock"    ,   64,   -0.5,   63.5 ]
   - &height ["@Branch@.fMaxSample",  500,   -300,   1100 ]
@@ -63,6 +63,5 @@ group:
         title: MaxSample vs Charge
         x: *charge
         y: *height
-
 
 

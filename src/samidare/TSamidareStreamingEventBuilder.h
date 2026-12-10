@@ -2,11 +2,12 @@
 #define ART_SAMIDARE_STREAMINGEVENTBUILDER_H
 #include "TSamidareWaveformBuilder.h"
 #include <set>
+#include <algorithm>
 #include <stdexcept>
 
 namespace art { namespace samidare {
 struct TWaveformEvent {
-   std::uint64_t timestamp = 0; // First pending arrival, not necessarily earliest time
+   std::uint64_t timestamp = 0; // Selected anchor (first arrival or earliest pending time)
    unsigned chipMask = 0;
    std::uint32_t quality = 0;
    bool ambiguous = false;
@@ -20,10 +21,11 @@ struct TWaveformEvent {
 class TSamidareStreamingEventBuilder {
 public:
    void Reset(std::uint64_t before, std::uint64_t after, unsigned expectedMask,
-              std::size_t maxBuffered, const std::vector<std::uint16_t> &boards)
+              std::size_t maxBuffered, const std::vector<std::uint16_t> &boards, bool earliestAnchor = false)
    {
       if (!expectedMask || expectedMask > 0xff || !maxBuffered || boards.empty())
          throw std::invalid_argument("Invalid event builder configuration");
+      fEarliestAnchor = earliestAnchor;
       fBefore = before; fAfter = after; fMaxBuffered = maxBuffered;
       fPending.clear(); fSources.clear();
       for (auto board : boards)
@@ -70,7 +72,7 @@ public:
    {
       std::set<std::uint16_t> boards;
       if (!fPending.empty()) {
-         const auto anchor = fPending.front().timestamps.front();
+         const auto anchor = Anchor();
          for (const auto &entry : fSources) {
             const auto &source = entry.second;
             if (!source.finished && (!source.seen || source.start <= anchor || source.start - anchor <= fAfter))
@@ -83,7 +85,7 @@ public:
    bool Pop(TWaveformEvent &event)
    {
       if (fPending.empty()) return false;
-      const auto anchor = fPending.front().timestamps.front();
+      const auto anchor = Anchor();
       for (const auto &entry : fSources) {
          const auto &source = entry.second;
          if (source.finished) continue;
@@ -107,6 +109,14 @@ public:
       return true;
    }
 private:
+   std::uint64_t Anchor() const
+   {
+      if (!fEarliestAnchor) return fPending.front().timestamps.front();
+      return std::min_element(fPending.begin(), fPending.end(), [](const auto &a, const auto &b) {
+         return a.timestamps.front() < b.timestamps.front();
+      })->timestamps.front();
+   }
+   bool fEarliestAnchor = false;
    struct Source { std::uint64_t start = 0; bool seen = false, finished = false; };
    std::map<TSourceKey, Source> fSources;
    std::deque<TWaveformGroup> fPending;

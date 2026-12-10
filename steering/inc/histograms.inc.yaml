@@ -9,6 +9,8 @@ Processor:
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
         Branch: @Name@_raw
+        MaxID: @MaxID@
+        IDUpper: @IDUpper@
 
   - name: MyTTreeProjectionProcessor_atsub
     type: art::TTreeProjectionProcessor
@@ -20,6 +22,8 @@ Processor:
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
         Branch: @Name@_sub
+        MaxID: @MaxID@
+        IDUpper: @IDUpper@
 
   - name: MyTTreeProjectionProcessor_atpulse
     type: art::TTreeProjectionProcessor
@@ -31,3 +35,5 @@ Processor:
       Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
       Replace: |
         Branch: @Name@_pulse
+        MaxID: @MaxID@
+        IDUpper: @IDUpper@

@@ -77,7 +77,7 @@ MPI対応ArtemisではROOT出力名にrank番号が付く場合がある。
 | `catm.tmpl.yaml` / `samidare_decode.inc.yaml` | `NAME`, `NUM` | 入力ファイル名の収録名・番号。例：`NAME=SSD_test`, `NUM=015` で `SSD_test_015_*.bin` |
 | `shift.tmpl.yaml` | `INPUT_DIRECTORY`, `RUN_NAME`, `EXPECTED_BOARDS`, `TREE_FILE`, `HIST_FILE` | 監視マクロから渡される入力ディレクトリ、ボードID直前までのRunName、参加ボード配列、TTree・ヒストグラム出力先 |
 | `samidare_event.inc.yaml` | `Name`, `CatID`, `ReadoutPad` | 出力コレクションの接頭辞、検出器カテゴリ、パッド配置名 |
-| `histograms.inc.yaml` | `Name`, `Output` | 対象コレクションの接頭辞、ヒストグラム保存先 |
+| `histograms.inc.yaml` | `Name`, `Output`, `MaxID`, `IDUpper` | 対象コレクションの接頭辞、保存先、ID ビン数、ID 軸上端（`MaxID - 0.5` を数値で指定） |
 
 `shift.tmpl.yaml` の置換値は `macro/shift.C` がYAML用の引用符も含めて渡す。
 `ExpectedBoards` が空配列の場合は、`MapConfig` 内の全ボードが参加対象となる。

@@ -85,11 +85,14 @@ public:
    Batch Next(const std::vector<std::uint16_t> &waiting = {})
    {
       // Do not read ahead on fast boards when a slow/late board holds the watermark.
-      // During final drain all inputs must reach their frozen limits.
+      // Keep backpressure during final drain; absent boards must not block it.
+      const bool hasWaitingInput = std::any_of(fInputs.begin(), fInputs.end(), [&](const auto &input) {
+         return !input->finished && std::find(waiting.begin(), waiting.end(), input->board) != waiting.end();
+      });
       for (std::size_t n = 0; n < fInputs.size(); ++n) {
          auto &input = *fInputs[fCursor++ % fInputs.size()];
          if (input.finished) continue;
-         if (!fClosing && !waiting.empty() &&
+         if (!waiting.empty() && (!fClosing || hasWaitingInput) &&
              std::find(waiting.begin(), waiting.end(), input.board) == waiting.end()) continue;
          const auto st = Check(input);
          const auto end = fClosing ? input.limit : static_cast<std::uint64_t>(st.st_size);
