@@ -5,8 +5,8 @@ Processor:
       DecoderVersion: 1  # [Int_t] Samidare raw format version
       BuildEvents: 1  # 0: one chip waveform per entry, 1: timestamp-matched event
       EarliestAnchor: 1  # Drain earlier timestamps before sparse boards at later times
-      EventWindowBefore: 1  # Inclusive DAQ ticks before the selected anchor
-      EventWindowAfter: 1  # Inclusive DAQ ticks after it; tune both for the capture
+      EventWindowBefore: 50  # Inclusive DAQ ticks before the selected anchor
+      EventWindowAfter: 250  # Inclusive DAQ ticks after it; tune both for the capture
       ExpectedChipMask: 15  # chips 0..3 on EACH input board
       MaxBufferedWaveforms: 32768  # SSD_test_015 needs >4096 pending chip waveforms during board matching
       EventHeaderName: eventheader  # Anchor timestamp and zero-based event number

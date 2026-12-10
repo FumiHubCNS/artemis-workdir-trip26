@@ -1,0 +1,27 @@
+# beam boards from conf/map/samidare/board_id.csv
+Processor:
+  - name: MyTSamidareEventStore
+    type: art::TSamidareEventStore
+    parameter:
+      DecoderVersion: 1  # [Int_t] Samidare raw format version
+      BuildEvents: 1  # 0: one chip waveform per entry, 1: timestamp-matched event
+      EarliestAnchor: 1  # Drain earlier timestamps before sparse boards at later times
+      EventWindowBefore: 50  # Inclusive DAQ ticks before the selected anchor
+      EventWindowAfter: 250  # Inclusive DAQ ticks after it; tune both for the capture
+      ExpectedChipMask: 15  # chips 0..3 on EACH input board
+      MaxBufferedWaveforms: 32768  # SSD_test_015 needs >4096 pending chip waveforms during board matching
+      EventHeaderName: eventheader  # Anchor timestamp and zero-based event number
+      EventInfo: samidareEventInfo  # per-board chip coverage, quality, ambiguity, anchor input index
+      MapConfig: conf/mapper.conf  # Board IDs are inferred from input filenames
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      ReadChunkBytes: 65536  # Bytes per file per round (byte progress, not equal timestamps)
+      MaxWorkers: 1  # Concurrent read/decode workers per process; raise cautiously on shared servers
+      MaxInputFiles: 128  # Limit open files and per-file memory
+      ReadRoundPauseMs: 0  # Optional pause between complete rounds, e.g. 10 to reduce load
+      SegmentedData: segdata  # [TString] Output segmented data
+      Waveforms: waveforms  # Internal FADC collection; mapper + pulse processor emit plain TCatPulseShape
+      StoreWaveforms: 1  # 0: omit the waveform output branch, keeping data available to downstream processors
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+      InputFiles:  # Simultaneous captures; all are read in rounds
+        - rawdata/@NAME@_@NUM@_2F2C65023C.bin
+        - rawdata/@NAME@_@NUM@_2F2C65021E.bin
