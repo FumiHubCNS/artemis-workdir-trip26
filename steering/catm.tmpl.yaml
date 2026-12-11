@@ -9,12 +9,32 @@ Processor:
   # parameter file
   - include: ./inc/parameters.inc.yaml
 
-  # event store file
+#  # event store file
+#  - include:
+#      name: ./inc/samidare_decode.inc.yaml
+#      replace:
+#        NAME: @NAME@
+#        NUM: @NUM@
+
+#  # Detector-specific alternatives: replace the active event store above with ONE block.
   - include:
-      name: ./inc/samidare_decode.inc.yaml
+      name: ./inc/samidare_decode_beam.inc.yaml
       replace:
         NAME: @NAME@
         NUM: @NUM@
+  
+#  - include:
+#      name: ./inc/samidare_decode_recoil.inc.yaml
+#      replace:
+#        NAME: @NAME@
+#        NUM: @NUM@
+#  
+#  - include:
+#      name: ./inc/samidare_decode_ssd.inc.yaml
+#      replace:
+#        NAME: @NAME@
+#        NUM: @NUM@
+#  
 
   # map file
   - name: mapper
@@ -51,6 +71,25 @@ Processor:
         Name: si
         CatID: 63
         ReadoutPad: si_pad
+
+  # TPC clustering
+  - include:
+      name: ./inc/cluster.yaml
+      replace:
+        Name: recoil
+        ReadoutPad: recoil_pad
+
+  - include:
+      name: ./inc/cluster.yaml
+      replace:
+        Name: beam_u
+        ReadoutPad: beam_u_pad
+
+  - include:
+      name: ./inc/cluster.yaml
+      replace:
+        Name: beam_d
+        ReadoutPad: beam_d_pad
 
   # histogram file
   - include:

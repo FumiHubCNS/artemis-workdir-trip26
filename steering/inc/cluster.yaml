@@ -1,0 +1,20 @@
+Processor:
+  - name: MyTCatTpcHitClusterProcessor
+    type: art::TCatTpcHitClusterProcessor
+    parameter:
+      ClusterRadius: [8.0999999999999996, 21]  # [vector<Double_t>] radius of cluster
+      DoTrackUpdate: 0  # [Bool_t] flag for updating track
+      IndependentVariable: 0  # [Int_t] independent variable as a primary axis (0: x, 1: y, 2: z)
+      InputCollection: @Name@_pulse  # [TString] input pulse collection (for a specific region)
+      IsSingle: 1  # [Bool_t] select maximum size cluster if 1 (default: 0)
+      MinClusterSize: 5  # [Double_t] required minimum cluster size
+      MinHeight: 0  # [Double_t] minimum pulse height
+      Origin: [0, 0, 0]  # [vector<Double_t>] Origin of each axis for type 1 (fixed origin) update
+      OutputCollection: @Name@_cls  # [TString] output pulse collection as a candidate of recoil track
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      PulseLengthRange: [0, 100]  # [vector<Double_t>] range of pulse length [start,end]. ([0,100])
+      ReadoutPad: @ReadoutPad@  # [TString] Name of readout pad array
+      SelectIf: 0  # [Int_t] select all if 0, inside if 1 and outside if 2. The region is indicated by SelectedRegion
+      SelectedRegion: [0, 0, 0, 0]  # [vector<Double_t>] selected region defined by box [x1,y1,x2,y2]
+      TpcProperty: tpcGasProperty  # [TString] Name of tpc gas property
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
