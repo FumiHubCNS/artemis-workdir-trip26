@@ -10,18 +10,18 @@ Processor:
   - include: ./inc/parameters.inc.yaml
 
 #  # event store file
-#  - include:
-#      name: ./inc/samidare_decode.inc.yaml
-#      replace:
-#        NAME: @NAME@
-#        NUM: @NUM@
-
-#  # Detector-specific alternatives: replace the active event store above with ONE block.
   - include:
-      name: ./inc/samidare_decode_beam.inc.yaml
+      name: ./inc/samidare_decode.inc.yaml
       replace:
         NAME: @NAME@
         NUM: @NUM@
+
+#  # Detector-specific alternatives: replace the active event store above with ONE block.
+#  - include:
+#      name: ./inc/samidare_decode_beam.inc.yaml
+#      replace:
+#        NAME: @NAME@
+#        NUM: @NUM@
   
 #  - include:
 #      name: ./inc/samidare_decode_recoil.inc.yaml

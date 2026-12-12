@@ -27,6 +27,24 @@ gSystem->Load("libsamidare");
 
 ## ブロックの確認
 
+最大タイムスタンプを手早く調べる場合は末尾だけを読む（波形再構成なし）。
+
+```cpp
+.L macro/max_timestamp.C
+auto tmax = max_timestamp("rawdata/example.bin");
+// 340 byte形式（同じヘッダー・フッター配置）の場合
+auto tmax340 = max_timestamp("rawdata/example340.bin", 16, 340);
+```
+
+`max_timestamp(file, tailSamples=16, blockBytes=60)` は最大48 bit生タイムスタンプを
+tick単位で表示・返す。既存の `TSamidareDecoderV1` のブロック長は60 byte。
+読む量は末尾の最大 `(tailSamples+1)*blockBytes` byte（既定1,020 byte）で、
+境界・書きかけ対策に1ブロック分余分に読む。その範囲の完全なブロックすべてを比較する。
+ヘッダー・フッターとchip/sampleの一致を確認し、不完全・不正ブロックは除外する。
+有効ブロックなし・読出し失敗は例外とし、タイムスタンプ0と区別する。
+結果は**末尾の読取範囲内の最大値**。途中の時刻リセット・周回や大きな順序入替がある
+場合、ファイル全体の最大値とは限らない。必要なら第2引数で読取範囲を広げる。
+
 ```cpp
 artemis -q 'macro/chk_parse.C("rawdata/cactus/newqinj_test0007.bin", 10);'
 ```
