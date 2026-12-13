@@ -24,13 +24,31 @@ inline std::string Quote(const std::string &value)
    return result + "'";
 }
 // The registry uses unquoted board_id,ip_address,detector_name fields.
-inline std::string ReadBoards(const std::string &path, const std::string &selection)
+inline std::string ReadBoards(const std::string &path, const std::string &selection,
+                              const std::string &excludedBoardFile = "")
 {
    const auto trim = [](const std::string &value) {
       const auto first = value.find_first_not_of(" \t\r\n");
       return first == std::string::npos ? std::string{} :
          value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
    };
+   std::set<std::uint64_t> excluded;
+   if (!excludedBoardFile.empty()) {
+      std::ifstream exclusions(excludedBoardFile);
+      if (!exclusions) throw std::runtime_error("Cannot open excluded board file: " + excludedBoardFile);
+      unsigned lineNumber = 0;
+      for (std::string line; std::getline(exclusions, line);) {
+         ++lineNumber;
+         std::istringstream ids(line.substr(0, line.find('#')));
+         for (std::string id; ids >> id;) {
+            if (id.size() > 10 || id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+               throw std::invalid_argument("Invalid excluded board ID: " + id + " at " +
+                                           excludedBoardFile + ":" + std::to_string(lineNumber));
+            excluded.insert(std::stoull(id, nullptr, 16));
+         }
+      }
+      if (exclusions.bad()) throw std::runtime_error("Cannot read excluded board file: " + excludedBoardFile);
+   }
    std::set<std::string> requested, available;
    std::istringstream names(selection);
    for (std::string name; names >> name;) requested.insert(name);
@@ -57,7 +75,8 @@ inline std::string ReadBoards(const std::string &path, const std::string &select
       if (!seen.insert(std::stoull(id, nullptr, 16)).second)
          throw std::runtime_error("Duplicate board ID in registry: " + id);
       available.insert(group);
-      if (requested.count("all") || requested.count(group)) {
+      if ((requested.count("all") || requested.count(group)) &&
+          !excluded.count(std::stoull(id, nullptr, 16))) {
          if (result.size() > 1) result += ", ";
          result += Quote(id);
       }
@@ -66,6 +85,12 @@ inline std::string ReadBoards(const std::string &path, const std::string &select
    for (const auto &name : requested)
       if (name != "all" && !available.count(name))
          throw std::invalid_argument("Unknown board group: " + name);
+   for (const auto id : excluded)
+      if (!seen.count(id)) {
+         std::ostringstream message;
+         message << "Unknown excluded board ID: " << std::hex << id;
+         throw std::invalid_argument(message.str());
+      }
    if (result == "[") throw std::runtime_error("No boards selected from: " + path);
    return result + "]";
 }
@@ -215,14 +240,15 @@ std::unique_ptr<Monitor> monitor;
 void shift(const char *input = "rawdata", const char *output = "output",
            int pollMs = 1000, int settleMs = 3000,
            const char *steering = "steering/shift.tmpl.yaml", const char *boardGroups = "all",
-           const char *boardFile = "conf/map/samidare/board_id.csv")
+           const char *boardFile = "conf/map/samidare/board_id.csv",
+           const char *excludedBoardFile = "")
 {
    if (samidare_shift::monitor && samidare_shift::monitor->Active()) {
       Error("shift", "Already monitoring; use shift_stop() first"); return;
    }
    try {
-      const auto expectedBoards = samidare_shift::ReadBoards(boardFile, boardGroups);
-      Info("shift", "Board groups=%s; registry=%s; boards=%s", boardGroups, boardFile, expectedBoards.c_str());
+      const auto expectedBoards = samidare_shift::ReadBoards(boardFile, boardGroups, excludedBoardFile);
+      Info("shift", "Board groups=%s; registry=%s; exclusion file=%s; boards=%s", boardGroups, boardFile, excludedBoardFile, expectedBoards.c_str());
       samidare_shift::monitor = std::make_unique<samidare_shift::Monitor>(input, output, pollMs, settleMs, steering, expectedBoards);
       samidare_shift::monitor->TurnOn();
    } catch (const std::exception &error) { Error("shift", "%s", error.what()); }

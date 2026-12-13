@@ -1,0 +1,2 @@
+# Boards disconnected from the current setup (hex IDs).
+2F2C65021E
