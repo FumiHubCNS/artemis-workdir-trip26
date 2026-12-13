@@ -82,11 +82,13 @@ public:
       return {boards.begin(), boards.end()};
    }
 
-   bool Pop(TWaveformEvent &event)
+   // Monitoring can emit already completed waveforms without waiting for other
+   // sources. Late arrivals then form separate events, never amend past events.
+   bool Pop(TWaveformEvent &event, bool waitForSources = true)
    {
       if (fPending.empty()) return false;
       const auto anchor = Anchor();
-      for (const auto &entry : fSources) {
+      if (waitForSources) for (const auto &entry : fSources) {
          const auto &source = entry.second;
          if (source.finished) continue;
          if (!source.seen || source.start <= anchor || source.start - anchor <= fAfter) return false;

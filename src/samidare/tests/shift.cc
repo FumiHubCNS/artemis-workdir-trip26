@@ -97,6 +97,22 @@ int main()
    Wave(a, 100); Wave(a, 200);
    const auto runs = ScanShiftRuns(directory.path.string());
    assert(runs.size() == 1 && runs.count("SSD_test_015") && runs.begin()->second.files.size() == 1);
+   { std::ofstream out(b); }
+   // Explicit exclusions allow an empty board file without waiting for its chips.
+   {
+      art::TEventCollection col; art::TConditionBit condition;
+      col.Add(art::TLoop::kConditionName, &condition);
+      art::TSamidareShiftEventStore store;
+      Configure(store, "InputDirectory: '" + directory.path.string() + "'\nRunName: SSD_test_015\nMapConfig: '" +
+         config.string() + "'\nExpectedBoards: ['1', '2']\nExcludedBoards: ['2']\nExpectedChipMask: 1\nSliceMs: 1000\n", col);
+      auto events = Pump(store, col, condition);
+      assert(events.size() == 1 && events.front().timestamp == 100);
+      store.RequestFinish();
+      events = Pump(store, col, condition);
+      assert(events.size() == 1 && events.front().timestamp == 200);
+      assert(store.GetEntries() == 2);
+      assert(condition.IsSet(art::TLoop::kEndOfRun));
+   }
    std::vector<Event> online;
    {
       art::TEventCollection col; art::TConditionBit condition;
@@ -104,7 +120,7 @@ int main()
       art::TSamidareShiftEventStore store;
       Configure(store, "InputDirectory: '" + directory.path.string() + "'\nRunName: SSD_test_015\nMapConfig: '" +
          config.string() + "'\nExpectedChipMask: 1\nReadChunkBytes: 61\nSliceMs: 1000\n", col);
-      assert(Pump(store, col, condition).empty()); // Second board hasn't appeared yet.
+      assert(Pump(store, col, condition).empty()); // Non-excluded empty board still waits for data.
       assert(Pump(store, col, condition).empty());
       Wave(b, 100); Wave(b, 200);
       online = Pump(store, col, condition);
@@ -134,6 +150,50 @@ int main()
       Configure(store, "InputFiles: ['" + a.string() + "', '" + b.string() + "']\nMapConfig: '" +
          config.string() + "'\nExpectedChipMask: 1\nEventWindowBefore: 1\nEventWindowAfter: 1\nReadChunkBytes: 61\n", col);
       assert(Pump(store, col, condition) == online); // Full ADC content, flags, board IDs and times.
+   }
+   // Available mode makes progress with absent/empty boards and missing chips,
+   // then accepts delayed data even when its timestamps precede emitted events.
+   for (bool emptyFile : {false, true}) {
+      Directory live;
+      const auto first = live.path / "live_1.bin", late = live.path / "live_2.bin";
+      Wave(first, 100); Wave(first, 200);
+      if (emptyFile) { std::ofstream out(late); }
+      art::TEventCollection col; art::TConditionBit condition;
+      col.Add(art::TLoop::kConditionName, &condition);
+      art::TSamidareShiftEventStore store;
+      Configure(store, "InputDirectory: '" + live.path.string() + "'\nRunName: live\nMapConfig: '" +
+         config.string() + "'\nAnalysisMode: available\nExpectedChipMask: 3\nReadChunkBytes: 61\nSliceMs: 1000\n", col);
+      auto events = Pump(store, col, condition);
+      assert(events.size() == 1 && events.front().timestamp == 100);
+      assert(Pump(store, col, condition).empty());
+      Wave(first, 300);
+      auto more = Pump(store, col, condition);
+      assert(more.size() == 1 && more.front().timestamp == 200);
+      events.insert(events.end(), more.begin(), more.end());
+      // The late board starts with a partial frame; it must not be discarded.
+      const auto head = Frame(0, 0, 100);
+      Append(late, head.data(), 30);
+      assert(Pump(store, col, condition).empty());
+      Append(late, head.data() + 30, 30);
+      const auto tail = Frame(0, 1, 132);
+      Append(late, tail.data(), tail.size());
+      Wave(late, 200); Wave(late, 300);
+      more = Pump(store, col, condition);
+      assert(more.size() == 2 && more.front().timestamp == 100);
+      events.insert(events.end(), more.begin(), more.end());
+      assert(Pump(store, col, condition).empty());
+      store.RequestFinish();
+      more = Pump(store, col, condition);
+      events.insert(events.end(), more.begin(), more.end());
+      assert(events.size() == 6 && store.GetEntries() == 6);
+      assert(condition.IsSet(art::TLoop::kEndOfRun));
+      // Every channel/sample matches strict offline decoding, regardless of
+      // event grouping and delivery order (including final-waveform flags).
+      std::vector<std::vector<std::uint64_t>> actual, expected;
+      for (const auto &event : events) actual.insert(actual.end(), event.samples.begin(), event.samples.end());
+      for (const auto &event : online) expected.insert(expected.end(), event.samples.begin(), event.samples.end());
+      std::sort(actual.begin(), actual.end()); std::sort(expected.begin(), expected.end());
+      assert(actual == expected);
    }
    // Finish must retain priority reads, and still drain if a board never appeared.
    {

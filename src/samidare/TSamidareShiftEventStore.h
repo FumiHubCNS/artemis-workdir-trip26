@@ -31,8 +31,9 @@ private:
    void Discover();
    void QueueWaves();
    void Emit(const samidare::TWaveformEvent &event);
-   TString fDirectory, fRunName, fMapConfig;
-   StringVec_t fExpectedBoards;
+   TString fDirectory, fRunName, fMapConfig, fAnalysisMode;
+   StringVec_t fExpectedBoards, fExcludedBoards;
+   std::set<std::uint64_t> fExcludedHardware; //!
    Int_t fChunkBytes, fMask, fMaxBuffered, fSliceMs;
    Long_t fBefore, fAfter;
    Bool_t fStoreWaveforms;
@@ -50,7 +51,7 @@ private:
    std::chrono::steady_clock::time_point fDeadline; //!
    ULong64_t fEmitted = 0, fDropped = 0, fRejected = 0, fMissingStart = 0; //!
    bool fClosing = false, fFinished = false, fWaiting = false; //!
-   ClassDefOverride(TSamidareShiftEventStore, 2)
+   ClassDefOverride(TSamidareShiftEventStore, 4)
 };
 }
 #endif

@@ -13,6 +13,8 @@ Processor:
       InputDirectory: @INPUT_DIRECTORY@
       RunName: @RUN_NAME@
       ExpectedBoards: @EXPECTED_BOARDS@
+      ExcludedBoards: @EXCLUDED_BOARDS@
+      AnalysisMode: @ANALYSIS_MODE@
       MapConfig: conf/mapper.conf
       ExpectedChipMask: 15
       EarliestAnchor: 1

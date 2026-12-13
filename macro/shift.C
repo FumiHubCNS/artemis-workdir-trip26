@@ -25,7 +25,8 @@ inline std::string Quote(const std::string &value)
 }
 // The registry uses unquoted board_id,ip_address,detector_name fields.
 inline std::string ReadBoards(const std::string &path, const std::string &selection,
-                              const std::string &excludedBoardFile = "")
+                              const std::string &excludedBoardFile = "",
+                              std::string *excludedBoards = nullptr)
 {
    const auto trim = [](const std::string &value) {
       const auto first = value.find_first_not_of(" \t\r\n");
@@ -92,15 +93,29 @@ inline std::string ReadBoards(const std::string &path, const std::string &select
          throw std::invalid_argument(message.str());
       }
    if (result == "[") throw std::runtime_error("No boards selected from: " + path);
+   if (excludedBoards) {
+      std::ostringstream yaml;
+      yaml << '[';
+      bool first = true;
+      for (const auto id : excluded) {
+         if (!first) yaml << ", ";
+         yaml << '\'' << std::hex << id << '\'';
+         first = false;
+      }
+      yaml << ']';
+      *excludedBoards = yaml.str();
+   }
    return result + "]";
 }
 class Monitor : public TTimer {
 public:
    Monitor(std::string input, std::string output, int poll, int settle,
-           std::string steering, std::string boards)
+           std::string steering, std::string boards, std::string excludedBoards, std::string mode)
       : TTimer(poll, kTRUE), fInput(std::filesystem::absolute(input).string()),
-        fSteering(std::move(steering)), fBoards(std::move(boards)), fSettle(settle)
+        fSteering(std::move(steering)), fBoards(std::move(boards)),
+        fExcludedBoards(std::move(excludedBoards)), fMode(std::move(mode)), fSettle(settle)
    {
+      if (fMode != "strict" && fMode != "available") throw std::invalid_argument("Mode must be strict or available");
       if (poll < 50 || settle < poll) throw std::invalid_argument("Require pollMs >= 50 and settleMs >= pollMs");
       if (art::TLoopManager::Instance()->GetEntries()) throw std::runtime_error("Terminate the existing analysis loop before shift()");
       const auto runs = art::samidare::ScanShiftRuns(fInput);
@@ -147,7 +162,8 @@ private:
       std::map<std::string, std::string> replace{
          {"INPUT_DIRECTORY", Quote(fInput)}, {"RUN_NAME", Quote(run)},
          {"TREE_FILE", Quote((output / (run + ".tree.root")).string())},
-         {"HIST_FILE", Quote((output / (run + ".hist.root")).string())}, {"EXPECTED_BOARDS", fBoards}};
+         {"HIST_FILE", Quote((output / (run + ".hist.root")).string())}, {"EXPECTED_BOARDS", fBoards},
+         {"EXCLUDED_BOARDS", fExcludedBoards}, {"ANALYSIS_MODE", Quote(fMode)}};
       fLoop = art::TLoopManager::Instance()->Add(fSteering.c_str(), &replace);
       // TTreeProjGroup creates its top-level histogram directories under gROOT,
       // regardless of gDirectory. Adopt only the groups created by this run.
@@ -225,7 +241,7 @@ private:
          if (fStop) fActive = false;
       }
    }
-   std::string fInput, fOutput, fSteering, fBoards, fRun, fSignature;
+   std::string fInput, fOutput, fSteering, fBoards, fExcludedBoards, fMode, fRun, fSignature;
    std::chrono::milliseconds fSettle;
    Clock::time_point fChanged;
    std::set<std::string> fSeen;
@@ -241,15 +257,16 @@ void shift(const char *input = "rawdata", const char *output = "output",
            int pollMs = 1000, int settleMs = 3000,
            const char *steering = "steering/shift.tmpl.yaml", const char *boardGroups = "all",
            const char *boardFile = "conf/map/samidare/board_id.csv",
-           const char *excludedBoardFile = "")
+           const char *excludedBoardFile = "", const char *mode = "available")
 {
    if (samidare_shift::monitor && samidare_shift::monitor->Active()) {
       Error("shift", "Already monitoring; use shift_stop() first"); return;
    }
    try {
-      const auto expectedBoards = samidare_shift::ReadBoards(boardFile, boardGroups, excludedBoardFile);
+      std::string excludedBoards;
+      const auto expectedBoards = samidare_shift::ReadBoards(boardFile, boardGroups, excludedBoardFile, &excludedBoards);
       Info("shift", "Board groups=%s; registry=%s; exclusion file=%s; boards=%s", boardGroups, boardFile, excludedBoardFile, expectedBoards.c_str());
-      samidare_shift::monitor = std::make_unique<samidare_shift::Monitor>(input, output, pollMs, settleMs, steering, expectedBoards);
+      samidare_shift::monitor = std::make_unique<samidare_shift::Monitor>(input, output, pollMs, settleMs, steering, expectedBoards, excludedBoards, mode);
       samidare_shift::monitor->TurnOn();
    } catch (const std::exception &error) { Error("shift", "%s", error.what()); }
 }
