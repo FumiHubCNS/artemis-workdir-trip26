@@ -13,8 +13,6 @@ Processor:
       InputDirectory: @INPUT_DIRECTORY@
       RunName: @RUN_NAME@
       ExpectedBoards: @EXPECTED_BOARDS@
-      ExcludedBoards: @EXCLUDED_BOARDS@
-      AnalysisMode: @ANALYSIS_MODE@
       MapConfig: conf/mapper.conf
       ExpectedChipMask: 15
       EarliestAnchor: 1
@@ -57,6 +55,16 @@ Processor:
   - include:
       name: ./inc/histograms.inc.yaml
       replace: {Name: si, Output: *histout, MaxID: 96, IDUpper: 95.5}
+
+  - name: MyTTreeProjectionProcessor_de
+    type: art::TTreeProjectionProcessor
+    parameter:
+      FileName: hist/decode.yaml  # [TString] input filename
+      OutputFilename: *histout  # [TString] output filename
+      OutputTransparency: 0  # [Bool_t] Output is persistent if false (default)
+      Type: art::TTreeProjection  # [TString] type(class) of parameter
+      Verbose: 1  # [Int_t] verbose level (default 1 : non quiet)
+
 
   - name: outputtree
     type: art::TOutputTreeProcessor

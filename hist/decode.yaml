@@ -1,0 +1,20 @@
+alias:
+
+anchor:
+  - &timestamp ["samidareEventInfo.timestamp",  1000,   0,   100.e6 ]
+  - &entry     ["Entry$"      ,  1000,   -0,    1000 ]
+
+group:
+  - name: decode
+    title: timesatmp
+    contents:
+      # 1D Histograms
+      - name: timestamp
+        title: Timestamp
+        x: *timestamp
+
+      # 2D Histograms
+      - name: ts_entry
+        title: Timestamp vs Entry 
+        x: *entry
+        y: *timestamp
