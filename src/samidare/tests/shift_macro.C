@@ -8,6 +8,11 @@
 
 namespace shift_macro_test {
 namespace fs = std::filesystem;
+class PaintCounter : public TObject {
+public:
+   void Paint(Option_t *) override { ++paints; }
+   unsigned paints = 0;
+};
 void Check(bool ok, const char *message) { if (!ok) throw std::runtime_error(message); }
 void Wave(const fs::path &path, std::uint64_t time)
 {
@@ -91,16 +96,45 @@ void shift_macro()
       samidare_shift::monitor->TurnOff(); // Drive the same callback deterministically.
       Tick();
       Check(art::TSamidareShiftEventStore::Current() && art::TSamidareShiftEventStore::Current()->GetEntries() == 1, "initial entries");
+      auto *liveDirectory = gROOT->GetDirectory("shift_current/monitor");
+      Check(liveDirectory, "live histogram directory missing");
+      auto *liveHistogram = dynamic_cast<TH1 *>(liveDirectory->Get("events"));
+      Check(liveHistogram && liveHistogram->GetEntries() == 1, "live histogram initial count");
+      TCanvas firstCanvas("shift_test_first", "first", 400, 300);
+      firstCanvas.Divide(2, 1);
+      auto *nested = firstCanvas.cd(1);
+      nested->Divide(1, 2);
+      nested->cd(1);
+      liveHistogram->Draw();
+      PaintCounter firstPaint;
+      firstPaint.Draw("same");
+      TCanvas secondCanvas("shift_test_second", "second", 400, 300);
+      secondCanvas.cd();
+      liveHistogram->Draw();
+      PaintCounter secondPaint;
+      secondPaint.Draw("same");
+      samidare_shift::RefreshCanvases();
+      const auto firstPaints = firstPaint.paints, secondPaints = secondPaint.paints;
+      auto *selectedPad = firstCanvas.cd(2); // Neither histogram is selected.
+      liveDirectory->cd();
       Tick();
       Check(art::TSamidareShiftEventStore::Current()->GetEntries() == 1, "idle duplicate");
       Wave(excludedInput, 100); // Later writes to an excluded board remain ignored.
       Wave(first, 300); Tick();
       Check(art::TSamidareShiftEventStore::Current()->GetEntries() == 2, "append entries");
+      Check(liveHistogram->GetEntries() == 2, "live histogram append count");
+      Check(firstPaint.paints > firstPaints && secondPaint.paints > secondPaints,
+            "all canvases and nested pads must repaint on append");
+      Check(gPad == selectedPad, "timer changed selected pad");
+      Check(gDirectory == liveDirectory, "timer changed histogram browsing directory");
       Wave(input / "run_002_1.bin", 400); Wave(input / "run_002_1.bin", 500);
       Tick(); Tick(); Tick();
       Check(art::TSamidareShiftEventStore::Current() &&
             std::string(art::TSamidareShiftEventStore::Current()->GetRunName()) == "run_002", "rotation");
       Check(art::TSamidareShiftEventStore::Current()->GetEntries() == 1, "new run reset");
+      auto *rotatedHistogram = gROOT->Get("shift_current/monitor/events");
+      Check(rotatedHistogram && nested->GetPad(1)->GetListOfPrimitives()->FindObject(rotatedHistogram) &&
+            secondCanvas.GetListOfPrimitives()->FindObject(rotatedHistogram), "display did not follow run rotation");
       Tick(); // Stop while already waiting, with no new file signature.
       Check(art::TSamidareShiftEventStore::Current()->IsWaiting(), "expected idle before stop");
       shift_stop(); Tick();

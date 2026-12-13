@@ -7,6 +7,8 @@
 #include "TROOT.h"
 #include "TSystem.h"
 #include "TVirtualPad.h"
+#include "TCanvas.h"
+#include "TH1.h"
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -17,6 +19,24 @@
 
 namespace samidare_shift {
 using Clock = std::chrono::steady_clock;
+inline void MarkPadsModified(TVirtualPad *pad)
+{
+   TIter next(pad->GetListOfPrimitives());
+   while (auto *object = next())
+      if (auto *child = dynamic_cast<TVirtualPad *>(object)) MarkPadsModified(child);
+   pad->Modified();
+}
+inline void RefreshCanvases()
+{
+   TVirtualPad::TContext context;
+   TIter next(gROOT->GetListOfCanvases());
+   while (auto *object = next()) {
+      auto *canvas = dynamic_cast<TCanvas *>(object);
+      if (!canvas) continue;
+      MarkPadsModified(canvas);
+      canvas->Update();
+   }
+}
 inline std::string Quote(const std::string &value)
 {
    std::string result = "'";
@@ -140,6 +160,9 @@ public:
    Bool_t Notify() override
    {
       if (!fActive) return kFALSE;
+      // A timer must not move the user's histogram browsing directory. ROOT's
+      // context also handles that directory being deleted during run rotation.
+      TDirectory::TContext directoryContext;
       try { Tick(); }
       catch (const std::exception &error) {
          Error("shift", "%s; monitoring stopped", error.what());
@@ -150,6 +173,38 @@ public:
    }
 private:
    struct Pending { std::string name; Clock::time_point discovered; };
+   struct View { TVirtualPad *pad; std::string path, option; };
+   std::vector<View> fViews;
+   void SaveViews(TVirtualPad *pad)
+   {
+      auto *objects = pad->GetListOfPrimitives();
+      TIter next(objects);
+      while (auto *object = next()) {
+         if (auto *child = dynamic_cast<TVirtualPad *>(object)) SaveViews(child);
+         auto *hist = dynamic_cast<TH1 *>(object);
+         if (!hist) continue;
+         std::string path = hist->GetName();
+         auto *directory = hist->GetDirectory();
+         while (directory && directory != fDirectory && directory != gROOT) {
+            path = std::string(directory->GetName()) + "/" + path;
+            directory = directory->GetMotherDir();
+         }
+         if (directory == fDirectory)
+            fViews.push_back({pad, path, next.GetOption()});
+      }
+   }
+   void RestoreViews(TVirtualPad *pad)
+   {
+      // Visit only live pads: a canvas may have been closed between runs.
+      TIter next(pad->GetListOfPrimitives());
+      while (auto *object = next())
+         if (auto *child = dynamic_cast<TVirtualPad *>(object)) RestoreViews(child);
+      for (const auto &view : fViews) {
+         if (view.pad != pad) continue;
+         auto *hist = dynamic_cast<TH1 *>(fDirectory->Get(view.path.c_str()));
+         if (hist) pad->GetListOfPrimitives()->Add(hist, view.option.c_str());
+      }
+   }
    void Start(const std::string &run)
    {
       const auto output = std::filesystem::path(fOutput);
@@ -177,11 +232,21 @@ private:
       }
       if (!fLoop) throw std::runtime_error("Cannot initialize shift steering");
       if (!art::TSamidareShiftEventStore::Current()) throw std::runtime_error("Steering must contain TSamidareShiftEventStore");
+      TIter canvases(gROOT->GetListOfCanvases());
+      while (auto *object = canvases())
+         if (auto *pad = dynamic_cast<TVirtualPad *>(object)) RestoreViews(pad);
+      fViews.clear();
       fRun = run; fSignature.clear(); fChanged = Clock::now();
       Info("shift", "RunName=%s -> %s", run.c_str(), output.c_str());
    }
    void Close()
    {
+      fViews.clear();
+      if (fDirectory && !fStop && !fPending.empty()) {
+         TIter canvases(gROOT->GetListOfCanvases());
+         while (auto *object = canvases())
+            if (auto *pad = dynamic_cast<TVirtualPad *>(object)) SaveViews(pad);
+      }
       // ARTEMIS shares one analysisInfo object between the folder and output
       // directories. Detach it before TOutputTreeProcessor closes its TFile,
       // otherwise the next run finds a dangling pointer in /artemis.
@@ -234,7 +299,7 @@ private:
       fLoop->Resume();
       if (store->IsError()) throw std::runtime_error(store->GetErrorMessage());
       fDirectory->cd();
-      if (gPad) { gPad->Modified(); gPad->Update(); }
+      RefreshCanvases();
       fDirectory->cd();
       if (fLoop->IsDone()) {
          Close();
